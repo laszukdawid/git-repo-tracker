@@ -115,12 +115,14 @@ Panel {
     function(v) { return Commons.I18n.formatNumber(v) }
   )
 
-  readonly property var groupedRepos: Model.groupRepos(tracker.repos, tracker.roots, {
-    query: query,
-    filterMode: filterMode,
-    sortMode: sortMode,
-    homeDir: tracker.homeDir
-  })
+  readonly property var groupedRepos: root.opened
+    ? Model.groupRepos(tracker.repos, tracker.roots, {
+        query: query,
+        filterMode: filterMode,
+        sortMode: sortMode,
+        homeDir: tracker.homeDir
+      })
+    : []
 
   readonly property var flatRows: Model.flattenGroups(groupedRepos, collapsedGroups)
 
@@ -221,10 +223,29 @@ Panel {
 
   function toggleGroup(groupName) {
     var next = {}
-    for (var k in collapsedGroups) next[k] = collapsedGroups[k]
-    next[groupName] = !next[groupName]
+    for (var k in collapsedGroups) {
+      if (collapsedGroups[k] === true) next[k] = true
+    }
+    if (next[groupName]) delete next[groupName]
+    else next[groupName] = true
     collapsedGroups = next
     clampSelection()
+  }
+
+  function pruneViewState() {
+    var pruned = Model.pruneCollapsedGroups(collapsedGroups, tracker.repos, tracker.roots, tracker.homeDir)
+    if (pruned.changed) collapsedGroups = pruned.map
+    if (expandedPath !== "") {
+      var found = false
+      var list = tracker.repos || []
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] && list[i].path === expandedPath) {
+          found = true
+          break
+        }
+      }
+      if (!found) expandedPath = ""
+    }
   }
 
   function toggleExpand(path) {
@@ -301,6 +322,8 @@ Panel {
     settings: root.settings
     panelOpen: root.opened
     strings: strings
+    onReposChanged: root.pruneViewState()
+    onRootsChanged: root.pruneViewState()
   }
 
   Timer {

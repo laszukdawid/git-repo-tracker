@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/laszukdawid/git-repo-tracker/internal/config"
@@ -186,16 +187,16 @@ func (m *Manager) SetKeepFresh(path string, enabled bool) error {
 // When withFetch is true it also runs fetch for roots that allow it. The UI should
 // keep using Refresh so it never blocks the main thread.
 func (m *Manager) RefreshNow(withFetch bool) {
-	m.discover()
-	m.refreshAll(withFetch)
+	discovered := m.discover()
+	m.refreshAllWithFetch(withFetch, false, discovered)
 }
 
 // UpdateAll fetches every discovered repository, then fast-forwards those that
 // are behind. A manual update deliberately ignores autoFetch: that setting only
 // controls the background remote-refresh loop.
 func (m *Manager) UpdateAll() []UpdateResult {
-	m.discover()
-	m.refreshAllWithFetch(true, true)
+	discovered := m.discover()
+	m.refreshAllWithFetch(true, true, discovered)
 
 	var targets []RepoState
 	for _, r := range m.Snapshot() {
@@ -338,8 +339,8 @@ func (m *Manager) Details(path string) Details {
 // restart.
 func (m *Manager) remoteLoop() {
 	defer m.wg.Done()
-	m.discover()
-	m.refreshAll(true)
+	discovered := m.discover()
+	m.refreshAllWithFetch(true, false, discovered)
 
 	for {
 		timer := time.NewTimer(m.cfg.FetchInterval())
@@ -354,8 +355,8 @@ func (m *Manager) remoteLoop() {
 		if m.ctx.Err() != nil {
 			return
 		}
-		m.discover()
-		m.refreshAll(true)
+		discovered = m.discover()
+		m.refreshAllWithFetch(true, false, discovered)
 	}
 }
 
@@ -374,41 +375,49 @@ func (m *Manager) localLoop() {
 }
 
 // discover walks the configured roots and reconciles the registry: new repos are
-// added, repos that vanished are dropped.
-func (m *Manager) discover() {
+// added, repos that vanished are dropped. It reports whether the registry changed.
+func (m *Manager) discover() bool {
 	paths := scan.Discover(m.ctx, m.cfg.RootList(), m.cfg.IgnoreDirs())
 	// A cancelled walk (e.g. during Stop) returns a partial list; reconciling
 	// against it would wrongly delete repos and then persist that damaged state.
 	if m.ctx.Err() != nil {
-		return
+		return false
 	}
 	present := make(map[string]bool, len(paths))
+	changed := false
 
 	m.mu.Lock()
 	for _, p := range paths {
 		present[p] = true
 		if _, ok := m.repos[p]; !ok {
 			m.repos[p] = &RepoState{Path: p, Name: filepath.Base(p)}
+			changed = true
 		}
 	}
 	for p := range m.repos {
 		if !present[p] {
 			delete(m.repos, p)
+			changed = true
 		}
 	}
 	m.mu.Unlock()
-	m.notify()
+	if changed {
+		m.notify()
+	}
+	return changed
 }
 
 // refreshAll updates every tracked repo through a bounded worker pool. When
 // withFetch is set, fetch-eligible repos are fetched first.
 func (m *Manager) refreshAll(withFetch bool) {
-	m.refreshAllWithFetch(withFetch, false)
+	m.refreshAllWithFetch(withFetch, false, false)
 }
 
 // refreshAllWithFetch updates every tracked repo. forceFetch makes a
 // user-requested update fetch every repository instead of only auto-fetch roots.
-func (m *Manager) refreshAllWithFetch(withFetch, forceFetch bool) {
+// persistEmpty forces persisting the cache when a preceding discovery added or
+// removed repositories even if no per-repo status fields changed.
+func (m *Manager) refreshAllWithFetch(withFetch, forceFetch, persistEmpty bool) {
 	m.mu.RLock()
 	paths := make([]string, 0, len(m.repos))
 	for p := range m.repos {
@@ -416,11 +425,15 @@ func (m *Manager) refreshAllWithFetch(withFetch, forceFetch bool) {
 	}
 	m.mu.RUnlock()
 	if len(paths) == 0 {
+		if persistEmpty && m.ctx.Err() == nil {
+			m.persist()
+		}
 		return
 	}
 	fetchSet := m.fetchEligible()
 	keepFresh := m.cfg.KeepFreshRepos()
 
+	var anyChanged atomic.Bool
 	jobs := make(chan string)
 	var wg sync.WaitGroup
 	for i := 0; i < refreshWorkers; i++ {
@@ -431,20 +444,31 @@ func (m *Manager) refreshAllWithFetch(withFetch, forceFetch bool) {
 				if m.ctx.Err() != nil {
 					continue // drain remaining jobs without work
 				}
+				changed := false
 				if withFetch && (forceFetch || fetchSet[p] || keepFresh[p]) {
 					if err := git.Fetch(m.ctx, p); err != nil {
-						m.update(p, func(r *RepoState) { r.FetchErr = err.Error() })
+						if m.update(p, func(r *RepoState) { r.FetchErr = err.Error() }) {
+							changed = true
+						}
 					} else {
-						m.update(p, func(r *RepoState) { r.FetchErr = ""; r.LastFetch = time.Now() })
+						if m.update(p, func(r *RepoState) { r.FetchErr = ""; r.LastFetch = time.Now() }) {
+							changed = true
+						}
 					}
 				}
-				m.refreshOne(p)
+				if m.refreshOne(p) {
+					changed = true
+				}
 				if keepFresh[p] && m.canAutoPull(p) {
 					if err := m.pull(p, true); err != nil {
 						m.log("keep fresh pull %s failed: %v", p, err)
 					}
+					changed = true
 				}
-				m.notify()
+				if changed {
+					anyChanged.Store(true)
+					m.notify()
+				}
 			}
 		}()
 	}
@@ -459,8 +483,15 @@ func (m *Manager) refreshAllWithFetch(withFetch, forceFetch bool) {
 	close(jobs)
 	wg.Wait()
 
-	m.persist()
-	m.notify()
+	if m.ctx.Err() != nil {
+		return
+	}
+	if anyChanged.Load() || persistEmpty {
+		m.persist()
+		if anyChanged.Load() {
+			m.notify()
+		}
+	}
 }
 
 func (m *Manager) canAutoPull(path string) bool {
@@ -470,15 +501,15 @@ func (m *Manager) canAutoPull(path string) bool {
 	return ok && r.Behind > 0 && r.Err == "" && r.FetchErr == ""
 }
 
-// refreshOne recomputes a single repo's local status and behind/line stats.
-func (m *Manager) refreshOne(path string) {
+// refreshOne recomputes a single repo's local status and behind/line stats,
+// reporting whether any visible status field changed.
+func (m *Manager) refreshOne(path string) bool {
 	st, err := git.GetStatus(m.ctx, path)
 	if err != nil {
-		m.update(path, func(r *RepoState) {
+		return m.update(path, func(r *RepoState) {
 			r.Err = err.Error()
 			r.LastLocal = time.Now()
 		})
-		return
 	}
 
 	// Pick a comparison ref: the branch's upstream if it has one, else the
@@ -502,7 +533,7 @@ func (m *Manager) refreshOne(path string) {
 		}
 	}
 
-	m.update(path, func(r *RepoState) {
+	return m.update(path, func(r *RepoState) {
 		r.Branch = st.Branch
 		r.Upstream = st.Upstream
 		r.Detached = st.Detached
@@ -558,13 +589,37 @@ func (m *Manager) fetchEligible() map[string]bool {
 	return out
 }
 
-// update applies a mutation to one repo state if it still exists.
-func (m *Manager) update(path string, mutate func(*RepoState)) {
+// repoStatusEqual reports whether two snapshots have identical user-visible
+// state (ignoring refresh timestamps like LastLocal/LastFetch).
+func repoStatusEqual(a, b RepoState) bool {
+	return a.Branch == b.Branch &&
+		a.Upstream == b.Upstream &&
+		a.Detached == b.Detached &&
+		a.Ahead == b.Ahead &&
+		a.Behind == b.Behind &&
+		a.Staged == b.Staged &&
+		a.Modified == b.Modified &&
+		a.Deleted == b.Deleted &&
+		a.Untracked == b.Untracked &&
+		a.LinesAdded == b.LinesAdded &&
+		a.LinesDeleted == b.LinesDeleted &&
+		a.Dirty == b.Dirty &&
+		a.Err == b.Err &&
+		a.FetchErr == b.FetchErr
+}
+
+// update applies a mutation to one repo state if it still exists and reports
+// whether any user-visible status field changed.
+func (m *Manager) update(path string, mutate func(*RepoState)) bool {
+	changed := false
 	m.mu.Lock()
 	if r, ok := m.repos[path]; ok {
+		before := *r
 		mutate(r)
+		changed = !repoStatusEqual(before, *r)
 	}
 	m.mu.Unlock()
+	return changed
 }
 
 // persist writes the current registry to the cache.

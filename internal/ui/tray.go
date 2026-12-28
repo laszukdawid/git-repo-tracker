@@ -25,7 +25,13 @@ func (a *App) rebuildTray() {
 		return
 	}
 
-	snap := a.mgr.Snapshot()
+	snap := a.all
+	sig := trayMenuSignature(snap)
+	if sig == a.trayMenuKey {
+		return
+	}
+	a.trayMenuKey = sig
+
 	var updatable []monitor.RepoState
 	for _, r := range snap {
 		if r.Behind > 0 {
@@ -85,16 +91,48 @@ func (a *App) rebuildTray() {
 	)
 
 	a.desk.SetSystemTrayMenu(fyne.NewMenu("Git Repos", items...))
-	if runtime.GOOS == "linux" {
-		a.trayBuilt = true
+}
+
+// trayMenuSignature produces a deterministic key covering everything rendered in
+// the macOS native tray menu. Skipping SetSystemTrayMenu when unchanged prevents
+// periodic AppKit NSMenu teardown/recreation and its autorelease growth in systray.
+func trayMenuSignature(snap []monitor.RepoState) string {
+	var b strings.Builder
+	updatable := 0
+	for _, r := range snap {
+		if r.Behind > 0 {
+			updatable++
+		}
 	}
+	fmt.Fprintf(&b, "%d:%d", len(snap), updatable)
+	if len(snap) == 0 || updatable == 0 {
+		return b.String()
+	}
+	shown := append([]monitor.RepoState(nil), snap...)
+	sortRepos(shown, sortBehind)
+	if len(shown) > maxTrayRepos {
+		shown = shown[:maxTrayRepos]
+	}
+	for _, r := range shown {
+		icon := 's'
+		switch {
+		case r.Err != "" || r.FetchErr != "":
+			icon = 'e'
+		case r.Dirty:
+			icon = 'd'
+		case r.Behind > 0:
+			icon = 'b'
+		}
+		fmt.Fprintf(&b, "\n%c\x00%s\x00%s", icon, r.Path, trayLabel(r))
+	}
+	return b.String()
 }
 
 func (a *App) rebuildLinuxTray() {
 	if a.trayBuilt {
 		return
 	}
-	snap := a.mgr.Snapshot()
+	snap := a.all
 	var updatable []monitor.RepoState
 	for _, r := range snap {
 		if r.Behind > 0 {

@@ -159,25 +159,25 @@ type repoRow struct {
 	pulling  bool
 	dim      bool // synced (up-to-date) rows read calmer
 
-	glyphSlot  *fyne.Container // holds the current status glyph (rebuilt per repo)
-	fullName   string          // untruncated repo name (name.Text is truncated to fit in Layout)
-	fullBranch string          // untruncated branch label (branch.Text is truncated to fit in Layout)
-	twoLine    bool            // branch dropped onto a second line under the name (title won't fit on one)
-	name       *canvas.Text
-	branch     *canvas.Text
-	count      *canvas.Text // "↓N" behind count
-	pullBtn    *iconButton
-	freshBtn   *iconButton
-	openBtn    *iconButton
-	spinner    *widget.Activity
-	rightBox   *fyne.Container
-	detailBox  *fyne.Container
-	marquees   []*marqueeText // scrollable detail lines (path + commit messages)
-	tips       *tooltipLayer
-	detailRepo detailRenderState
-	detailData monitor.Details
-	detailSet  bool
-	detailMade bool
+	statusGlyph *glyph // reusable status glyph updated in place per repo
+	fullName    string // untruncated repo name (name.Text is truncated to fit in Layout)
+	fullBranch  string // untruncated branch label (branch.Text is truncated to fit in Layout)
+	twoLine     bool   // branch dropped onto a second line under the name (title won't fit on one)
+	name        *canvas.Text
+	branch      *canvas.Text
+	count       *canvas.Text // "↓N" behind count
+	pullBtn     *iconButton
+	freshBtn    *iconButton
+	openBtn     *iconButton
+	spinner     *widget.Activity
+	rightBox    *fyne.Container
+	detailBox   *fyne.Container
+	marquees    []*marqueeText // scrollable detail lines (path + commit messages)
+	tips        *tooltipLayer
+	detailRepo  detailRenderState
+	detailData  monitor.Details
+	detailSet   bool
+	detailMade  bool
 
 	// Two sources because the detail lines are themselves Hoverable: selfHovered is
 	// the pointer on the row body, detailHovered on a detail line. Either keeps the
@@ -240,7 +240,7 @@ func newRepoRow(tips *tooltipLayer, pal palette) *repoRow {
 	r.spinner = widget.NewActivity()
 	r.spinner.Hide()
 	r.rightBox = container.New(&rowButtonsLayout{}, r.pullBtn, r.freshBtn, r.openBtn, r.spinner)
-	r.glyphSlot = container.NewStack()
+	r.statusGlyph = newGlyph(glyphSynced, pal.statusSynced, glyphBox(glyphSynced), glyphStroke(glyphSynced))
 	r.detailBox = container.New(&tightVBox{gap: 4})
 	r.detailBox.Hide()
 
@@ -271,8 +271,7 @@ func (r *repoRow) Configure(repo monitor.RepoState, expanded, pulling bool, deta
 
 	kind, gcol, dim := repoGlyph(repo, r.pal)
 	r.dim = dim
-	r.glyphSlot.RemoveAll()
-	r.glyphSlot.Add(newGlyph(kind, gcol, glyphBox(kind), glyphStroke(kind)))
+	r.statusGlyph.Set(kind, gcol, glyphBox(kind), glyphStroke(kind))
 
 	r.fullName = repo.Name
 	r.name.Text = repo.Name // truncated to the available width in Layout
@@ -454,10 +453,14 @@ func (r *repoRow) activateMarquees() {
 }
 
 // deactivate stops the row's animations without reconfiguring it — used when a
-// recycled list item is repurposed as a group header, so a previously expanded or
-// pulling repo doesn't keep its marquees/spinner running off-screen.
+// recycled list item is repurposed as a group header or when the popover hides,
+// so a previously expanded or pulling repo doesn't keep its marquees/spinner
+// running off-screen.
 func (r *repoRow) deactivate() {
 	r.clearMarquees()
+	r.detailBox.RemoveAll()
+	r.detailBox.Hide()
+	r.detailMade = false
 	r.spinner.Stop()
 	r.spinner.Hide()
 	r.resetHover() // drop any lingering hover so a repurposed row shows no chips
@@ -613,7 +616,7 @@ func (r *repoRow) CreateRenderer() fyne.WidgetRenderer {
 	return &repoRowRenderer{
 		row:     r,
 		bg:      bg,
-		objects: []fyne.CanvasObject{bg, r.glyphSlot, r.name, r.branch, r.count, r.rightBox, r.detailBox},
+		objects: []fyne.CanvasObject{bg, r.statusGlyph, r.name, r.branch, r.count, r.rightBox, r.detailBox},
 	}
 }
 
@@ -649,8 +652,8 @@ func (rr *repoRowRenderer) Layout(size fyne.Size) {
 	top := float32(rowVPad)
 
 	// Status-glyph column (aligned with the name line).
-	rr.row.glyphSlot.Move(fyne.NewPos(rowHPad, top))
-	rr.row.glyphSlot.Resize(fyne.NewSize(glyphColW, lineH))
+	rr.row.statusGlyph.Move(fyne.NewPos(rowHPad, top))
+	rr.row.statusGlyph.Resize(fyne.NewSize(glyphColW, lineH))
 
 	// Name + branch. The name has priority: it takes the full title width, and only
 	// when name + branch can't share one line does the branch drop below it. Both are

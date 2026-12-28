@@ -55,6 +55,8 @@ Item {
   property bool _queuedRefresh: false
   property bool _queuedFetch: false
   property bool _didInitialRefresh: false
+  property bool _activeStatusMutatesCache: false
+  property double _ignoreCacheEventsUntilMs: 0
 
   readonly property bool autoFetchEnabled: boolSetting("autoFetch", true)
   readonly property int refreshOverrideSec: intSetting("refreshIntervalSec", 0, 0, 3600)
@@ -129,8 +131,10 @@ Item {
       return
     }
     var args = [cliPath, "status", "--json"]
-    if (withRefresh || withFetch) args.push("--refresh")
+    var mutatesCache = withRefresh === true || withFetch === true
+    if (mutatesCache) args.push("--refresh")
     if (withFetch) args.push("--fetch")
+    _activeStatusMutatesCache = mutatesCache
     refreshing = true
     statusProc.command = args
     statusProc.running = true
@@ -152,8 +156,10 @@ Item {
       loading = false
       return
     }
-    repos = parsed.repos
-    roots = parsed.roots
+    var reposChanged = !Model.reposEqual(repos, parsed.repos)
+    var rootsChanged = !Model.rootsEqual(roots, parsed.roots)
+    if (reposChanged) repos = parsed.repos
+    if (rootsChanged) roots = parsed.roots
     total = parsed.total
     behind = parsed.behind
     dirtyCount = parsed.dirty
@@ -164,8 +170,12 @@ Item {
     if (parsed.cachePath !== "") cachePath = parsed.cachePath
     lastError = ""
     loading = false
-    lastUpdatedMs = Date.now()
-    pruneDetails(parsed.repos)
+    if (reposChanged || rootsChanged || lastUpdatedMs === 0) {
+      lastUpdatedMs = Date.now()
+    }
+    if (reposChanged) {
+      pruneDetails(parsed.repos)
+    }
 
     if (!_didInitialRefresh && parsed.total === 0) {
       _didInitialRefresh = true
@@ -202,6 +212,9 @@ Item {
     if (current && (current.loading || current.detail)) return
     setDetailState(path, { loading: true, detail: null, error: "" })
     if (detailsProc.running) {
+      if (_pendingDetailPath !== "" && _pendingDetailPath !== path) {
+        invalidateDetail(_pendingDetailPath)
+      }
       _pendingDetailPath = path
       return
     }
@@ -315,9 +328,10 @@ Item {
     preload: false
     printErrors: false
     onFileChanged: {
-      if (!statusProc.running && !updateAllProc.running && !pullProc.running) {
-        cacheDebounce.restart()
+      if (statusProc.running || updateAllProc.running || pullProc.running || Date.now() < root._ignoreCacheEventsUntilMs) {
+        return
       }
+      cacheDebounce.restart()
     }
   }
 
@@ -393,6 +407,11 @@ Item {
     stderr: StdioCollector { id: statusStderr; waitForEnd: true }
     onExited: function(exitCode) {
       root.refreshing = false
+      if (root._activeStatusMutatesCache) {
+        root._activeStatusMutatesCache = false
+        root._ignoreCacheEventsUntilMs = Date.now() + 1500
+        cacheDebounce.stop()
+      }
       var out = String(statusStdout.text || "")
       var err = String(statusStderr.text || "").trim()
       if (exitCode === 0) {
@@ -448,6 +467,8 @@ Item {
     stdout: StdioCollector { id: pullStdout; waitForEnd: true }
     stderr: StdioCollector { id: pullStderr; waitForEnd: true }
     onExited: function(exitCode) {
+      root._ignoreCacheEventsUntilMs = Date.now() + 1500
+      cacheDebounce.stop()
       var path = root._activePullPath
       root._activePullPath = ""
       if (path !== "") root.setPulling(path, false)
@@ -493,6 +514,8 @@ Item {
     stderr: StdioCollector { id: updateAllStderr; waitForEnd: true }
     onExited: function(exitCode) {
       root.updatingAll = false
+      root._ignoreCacheEventsUntilMs = Date.now() + 1500
+      cacheDebounce.stop()
       var out = String(updateAllStdout.text || "")
       var err = String(updateAllStderr.text || "").trim()
       var summary = Model.formatUpdateAllSummary(

@@ -137,7 +137,7 @@ function spawnLogged(argv) {
     });
 }
 
-function spawnLoggedWithDone(argv, onDone) {
+function spawnLoggedWithDone(argv, cancellable, onDone) {
     let proc;
     try {
         proc = Gio.Subprocess.new(
@@ -149,7 +149,7 @@ function spawnLoggedWithDone(argv, onDone) {
         onDone(false, '', e.message);
         return;
     }
-    proc.communicate_utf8_async(null, null, (_proc, res) => {
+    proc.communicate_utf8_async(null, cancellable, (_proc, res) => {
         try {
             const [, stdout, stderr] = proc.communicate_utf8_finish(res);
             const ok = proc.get_successful();
@@ -157,10 +157,34 @@ function spawnLoggedWithDone(argv, onDone) {
                 log(`git-repo-tracker: ${argv.join(' ')} failed: ${stderr || stdout || 'no output'}`);
             onDone(ok, stdout, stderr);
         } catch (e) {
+            if (e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                return;
             logError(e, `git-repo-tracker: failed waiting for ${argv.join(' ')}`);
             onDone(false, '', e.message);
         }
     });
+}
+
+function docSignature(doc) {
+    if (!doc || typeof doc !== 'object')
+        return '';
+    const repos = Array.isArray(doc.repos) ? doc.repos : [];
+    const parts = [`${doc.total || 0}:${doc.behind || 0}`];
+    for (const r of repos) {
+        parts.push([
+            r.path || '',
+            r.name || '',
+            r.branch || '',
+            r.behind || 0,
+            r.ahead || 0,
+            r.dirty ? 1 : 0,
+            r.linesAdded || 0,
+            r.linesDeleted || 0,
+            r.err || '',
+            r.fetchErr || '',
+        ].join('\x1f'));
+    }
+    return parts.join('\n');
 }
 
 function openRichMode() {
@@ -372,12 +396,25 @@ class Indicator extends PanelMenu.Button {
     _init(extension) {
         super._init(0.0, 'Git Repo Tracker');
         this._extension = extension;
+        this._destroyed = false;
+        this._cancellable = new Gio.Cancellable();
         this._timeoutId = 0;
         this._lastDoc = null;
+        this._lastSig = '';
+        this._lastError = '';
         this._query = '';
         this._expandedPath = '';
         this._details = new Map();
         this._updatingAll = false;
+        this._refreshInFlight = false;
+        this._queuedRefresh = false;
+        this._menuOpen = false;
+        this._menuDirty = true;
+        this._menuBuilt = false;
+        this._headerLabel = null;
+        this._searchEntry = null;
+        this._listSection = null;
+        this._updateAllBtn = null;
 
         const box = new St.BoxLayout({style_class: 'grt-panel-box'});
         box.add_child(new St.Label({
@@ -391,8 +428,16 @@ class Indicator extends PanelMenu.Button {
         this.menu.box.add_style_class_name('grt-menu');
 
         this.menu.connect('open-state-changed', (_menu, open) => {
-            if (open)
+            this._menuOpen = open;
+            if (open) {
+                if (this._menuDirty) {
+                    if (this._lastError)
+                        this._renderErrorMenu(this._lastError);
+                    else if (this._lastDoc)
+                        this._render(this._lastDoc);
+                }
                 this._refresh(true);
+            }
         });
 
         this._buildLoadingMenu();
@@ -404,21 +449,79 @@ class Indicator extends PanelMenu.Button {
     }
 
     destroy() {
+        this._destroyed = true;
+        if (this._cancellable) {
+            this._cancellable.cancel();
+            this._cancellable = null;
+        }
         if (this._timeoutId) {
             GLib.Source.remove(this._timeoutId);
             this._timeoutId = 0;
         }
+        this._details.clear();
+        this._lastDoc = null;
+        this._headerLabel = null;
+        this._searchEntry = null;
+        this._listSection = null;
+        this._updateAllBtn = null;
         super.destroy();
     }
 
     _buildLoadingMenu() {
+        this._menuBuilt = false;
+        this._headerLabel = null;
+        this._searchEntry = null;
+        this._listSection = null;
+        this._updateAllBtn = null;
         this.menu.removeAll();
         const item = new PopupMenu.PopupMenuItem('Loading repositories...');
         item.setSensitive(false);
         this.menu.addMenuItem(item);
     }
 
+    _ensureMenuShell() {
+        if (this._menuBuilt)
+            return;
+        this.menu.removeAll();
+
+        const header = new PopupMenu.PopupBaseMenuItem({reactive: false, style_class: 'grt-header'});
+        this._headerLabel = new St.Label({text: '0 repos · 0 behind', style_class: 'grt-header-label'});
+        header.add_child(this._headerLabel);
+        this.menu.addMenuItem(header);
+
+        const searchItem = new PopupMenu.PopupBaseMenuItem({reactive: false, style_class: 'grt-search-row'});
+        this._searchEntry = new St.Entry({
+            hint_text: 'Search repositories...',
+            text: this._query,
+            can_focus: true,
+            x_expand: true,
+            style_class: 'grt-search-entry',
+        });
+        this._searchEntry.clutter_text.connect('text-changed', () => {
+            this._query = this._searchEntry.get_text().toLowerCase();
+            if (this._lastDoc)
+                this._renderList(this._lastDoc);
+        });
+        searchItem.add_child(this._searchEntry);
+        this.menu.addMenuItem(searchItem);
+
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+
+        this._listSection = new PopupMenu.PopupMenuSection();
+        this.menu.addMenuItem(this._listSection);
+
+        this._addActions();
+        this._menuBuilt = true;
+    }
+
     _refresh(refresh) {
+        if (this._destroyed)
+            return;
+        if (this._refreshInFlight) {
+            if (refresh)
+                this._queuedRefresh = true;
+            return;
+        }
         let proc;
         try {
             proc = Gio.Subprocess.new(
@@ -426,26 +529,83 @@ class Indicator extends PanelMenu.Button {
                 Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE
             );
         } catch (e) {
-            this._renderError(e.message);
+            this._handleError(e.message);
             return;
         }
-        proc.communicate_utf8_async(null, null, (_proc, res) => {
+        this._refreshInFlight = true;
+        proc.communicate_utf8_async(null, this._cancellable, (_proc, res) => {
+            this._refreshInFlight = false;
             try {
                 const [, stdout, stderr] = proc.communicate_utf8_finish(res);
+                if (this._destroyed)
+                    return;
                 if (proc.get_successful()) {
-                    this._lastDoc = JSON.parse(stdout);
-                    this._render(this._lastDoc);
+                    const doc = JSON.parse(stdout);
+                    this._lastError = '';
+                    this._applyDoc(doc);
                 } else {
-                    this._renderError(stderr || 'CLI failed');
+                    this._handleError(stderr || 'CLI failed');
                 }
             } catch (e) {
-                this._renderError(e.message);
+                if (e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED) || this._destroyed)
+                    return;
+                this._handleError(e.message);
+            } finally {
+                if (!this._destroyed && this._queuedRefresh) {
+                    this._queuedRefresh = false;
+                    this._refresh(true);
+                }
             }
         });
     }
 
-    _renderError(message) {
+    _applyDoc(doc) {
+        const total = doc.total || 0;
+        const behind = doc.behind || 0;
+        this._panelLabel.text = behind > 0 ? `${behind}/${total}` : `${total}`;
+        this._pruneDetails(doc.repos || []);
+        this._lastDoc = doc;
+
+        const sig = docSignature(doc);
+        if (sig !== this._lastSig) {
+            this._lastSig = sig;
+            this._menuDirty = true;
+        }
+        if (this._menuOpen && this._menuDirty)
+            this._render(doc);
+    }
+
+    _pruneDetails(repos) {
+        const live = new Set();
+        for (const repo of repos) {
+            if (repo && repo.path)
+                live.add(repo.path);
+        }
+        for (const path of this._details.keys()) {
+            if (!live.has(path))
+                this._details.delete(path);
+        }
+        if (this._expandedPath && !live.has(this._expandedPath))
+            this._expandedPath = '';
+    }
+
+    _handleError(message) {
         this._panelLabel.text = '!';
+        if (this._lastError !== message) {
+            this._lastError = message;
+            this._menuDirty = true;
+        }
+        if (this._menuOpen && this._menuDirty)
+            this._renderErrorMenu(message);
+    }
+
+    _renderErrorMenu(message) {
+        this._menuBuilt = false;
+        this._headerLabel = null;
+        this._searchEntry = null;
+        this._listSection = null;
+        this._updateAllBtn = null;
+        this._menuDirty = false;
         this.menu.removeAll();
         const err = new PopupMenu.PopupMenuItem(`git-repo-tracker error: ${message}`);
         err.setSensitive(false);
@@ -453,46 +613,34 @@ class Indicator extends PanelMenu.Button {
         this._addActions();
     }
 
-    _render(doc, keepSearchFocus = false) {
+    _render(doc) {
+        this._ensureMenuShell();
         const total = doc.total || 0;
         const behind = doc.behind || 0;
-        this._panelLabel.text = behind > 0 ? `${behind}/${total}` : `${total}`;
+        this._headerLabel.text = `${total} repos · ${behind} behind`;
+        this._syncUpdateAllButton();
+        this._renderList(doc);
+        this._menuDirty = false;
+    }
 
-        this.menu.removeAll();
-        const header = new PopupMenu.PopupBaseMenuItem({reactive: false, style_class: 'grt-header'});
-        header.add_child(new St.Label({text: `${total} repos · ${behind} behind`, style_class: 'grt-header-label'}));
-        this.menu.addMenuItem(header);
+    _syncUpdateAllButton() {
+        if (!this._updateAllBtn)
+            return;
+        this._updateAllBtn.reactive = !this._updatingAll;
+        this._updateAllBtn.can_focus = !this._updatingAll;
+    }
 
-        const searchItem = new PopupMenu.PopupBaseMenuItem({reactive: false, style_class: 'grt-search-row'});
-        const search = new St.Entry({
-            hint_text: 'Search repositories...',
-            text: this._query,
-            can_focus: true,
-            x_expand: true,
-            style_class: 'grt-search-entry',
-        });
-        search.clutter_text.connect('text-changed', () => {
-            this._query = search.get_text().toLowerCase();
-            if (this._lastDoc)
-                this._render(this._lastDoc, true);
-        });
-        searchItem.add_child(search);
-        this.menu.addMenuItem(searchItem);
-        if (keepSearchFocus) {
-            GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-                global.stage.set_key_focus(search.clutter_text);
-                return GLib.SOURCE_REMOVE;
-            });
-        }
-
-        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+    _renderList(doc) {
+        if (!this._listSection)
+            return;
+        this._listSection.removeAll();
 
         const groups = this._groupRepos(doc.repos || []);
         const visiblePaths = new Set();
         if (groups.length === 0) {
             const empty = new PopupMenu.PopupMenuItem(this._query ? 'No matching repositories' : 'No repositories found');
             empty.setSensitive(false);
-            this.menu.addMenuItem(empty);
+            this._listSection.addMenuItem(empty);
         }
         for (const group of groups) {
             const title = `${group.name}   ${group.repos.length} repos`;
@@ -505,7 +653,7 @@ class Indicator extends PanelMenu.Button {
                 x_expand: true,
             });
             section.actor.insert_child_at_index(status, 4);
-            this.menu.addMenuItem(section);
+            this._listSection.addMenuItem(section);
 
             const shown = group.repos.slice(0, MAX_REPOS_PER_GROUP);
             for (const repo of shown) {
@@ -529,7 +677,6 @@ class Indicator extends PanelMenu.Button {
         }
         if (this._expandedPath && !visiblePaths.has(this._expandedPath))
             this._expandedPath = '';
-        this._addActions();
     }
 
     _groupRepos(repos) {
@@ -570,19 +717,24 @@ class Indicator extends PanelMenu.Button {
 
     _pullRepo(path) {
         this._details.delete(path);
-        spawnLoggedWithDone([cliExe(), 'pull', path], () => {
+        spawnLoggedWithDone([cliExe(), 'pull', path], this._cancellable, () => {
+            if (this._destroyed)
+                return;
             this._refresh(true);
         });
     }
 
     _updateAll() {
-        if (this._updatingAll)
+        if (this._updatingAll || this._destroyed)
             return;
         this._updatingAll = true;
-        if (this._lastDoc)
-            this._render(this._lastDoc);
-        spawnLoggedWithDone(updateAllCommand(), (ok, stdout, stderr) => {
+        this._syncUpdateAllButton();
+        spawnLoggedWithDone(updateAllCommand(), this._cancellable, (ok, stdout, stderr) => {
+            if (this._destroyed)
+                return;
             this._updatingAll = false;
+            this._details.clear();
+            this._syncUpdateAllButton();
             Main.notify('Git Repo Tracker', updateAllMessage(ok, stdout, stderr));
             this._refresh(true);
         });
@@ -596,13 +748,13 @@ class Indicator extends PanelMenu.Button {
         if (this._expandedPath === path) {
             this._expandedPath = '';
             if (this._lastDoc)
-                this._render(this._lastDoc);
+                this._renderList(this._lastDoc);
             return;
         }
         this._expandedPath = path;
         this._ensureDetails(path);
         if (this._lastDoc)
-            this._render(this._lastDoc);
+            this._renderList(this._lastDoc);
     }
 
     _ensureDetails(path) {
@@ -610,7 +762,9 @@ class Indicator extends PanelMenu.Button {
         if (current && (current.loading || current.detail || current.error))
             return;
         this._details.set(path, {loading: true, detail: null, error: ''});
-        spawnLoggedWithDone(detailCommand(path), (ok, stdout, stderr) => {
+        spawnLoggedWithDone(detailCommand(path), this._cancellable, (ok, stdout, stderr) => {
+            if (this._destroyed)
+                return;
             let next = {loading: false, detail: null, error: stderr || 'Failed to load details'};
             if (ok) {
                 try {
@@ -620,8 +774,8 @@ class Indicator extends PanelMenu.Button {
                 }
             }
             this._details.set(path, next);
-            if (this._expandedPath === path && this._lastDoc)
-                this._render(this._lastDoc);
+            if (this._expandedPath === path && this._lastDoc && this._menuOpen)
+                this._renderList(this._lastDoc);
         });
     }
 
@@ -634,8 +788,8 @@ class Indicator extends PanelMenu.Button {
             openRichMode();
         }));
         const updateAll = roundButton('folder-download-symbolic', () => this._updateAll());
-        updateAll.reactive = !this._updatingAll;
-        updateAll.can_focus = !this._updatingAll;
+        this._updateAllBtn = updateAll;
+        this._syncUpdateAllButton();
         box.add_child(updateAll);
         box.add_child(roundButton('preferences-system-symbolic', () => {
             log('git-repo-tracker: opening settings');

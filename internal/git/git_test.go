@@ -1,11 +1,14 @@
 package git
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 )
 
 func TestParseStatus(t *testing.T) {
@@ -182,5 +185,35 @@ func TestAgainstRealGit(t *testing.T) {
 	}
 	if st.Modified != 1 || !st.Dirty() {
 		t.Errorf("after edit: modified=%d dirty=%v, want 1/true", st.Modified, st.Dirty())
+	}
+}
+
+func TestConfigureCommandKillsProcessGroupOnTimeout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix process-group semantics")
+	}
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not available")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+
+	// Spawn a background grandchild inheriting stdout; without process-group kill
+	// and WaitDelay, cmd.Run() would block for the full 30s sleep.
+	cmd := exec.CommandContext(ctx, "sh", "-c", "sleep 30 & wait")
+	configureCommand(cmd)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	start := time.Now()
+	err := cmd.Run()
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected timeout error")
+	}
+	if elapsed > 3*time.Second {
+		t.Fatalf("timed-out command with grandchild took %v to exit, want <3s", elapsed)
 	}
 }

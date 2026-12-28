@@ -104,7 +104,9 @@ type App struct {
 	expandedPath  string                      // repo path expanded inline ("" = none)
 	pulling       map[string]bool             // repos with a pull in progress
 	details       map[string]*monitor.Details // cached commit details for expanded repos
+	activeRows    map[*popoverRow]struct{}    // rows with live marquees or spinners to deactivate on hide/rebuild
 	trayKey       string                      // memoised tray icon state key (skip redundant re-encodes)
+	trayMenuKey   string                      // memoised macOS tray menu signature (skip redundant AppKit rebuilds)
 	trayOpen      bool                        // native tray menu is probably open; avoid replacing it under the cursor
 	trayDirty     bool                        // a tray rebuild was requested while the menu was open
 	trayIconDirty bool                        // a tray icon update was requested while the menu was open
@@ -133,7 +135,7 @@ func NewApp(cfg *config.Config) (*App, error) {
 	a := &App{
 		fyneApp: fyneApp, desk: desk, cfg: cfg, filter: filterAll, sort: sortBehind,
 		pulling: map[string]bool{}, details: map[string]*monitor.Details{},
-		collapsedGrp: map[string]bool{},
+		activeRows: map[*popoverRow]struct{}{}, collapsedGrp: map[string]bool{},
 	}
 	a.applyTheme() // resolve the configured appearance before any UI is built
 	a.mgr = backend.New(cfg, a.onChange, a.logf)
@@ -187,6 +189,7 @@ func (a *App) RunWithOptions(opts RunOptions) {
 	if !a.claimRemote(opts) {
 		return
 	}
+	a.all = a.mgr.Snapshot()
 	a.buildPopover()
 	a.rebuildTray()
 	a.updateTrayIcon()
@@ -315,12 +318,13 @@ func (a *App) onChange() {
 	fyne.Do(a.refresh)
 }
 
-// refresh pulls the latest snapshot and updates the list, the tray menu, and the
-// menu-bar icon state.
+// refresh pulls the latest snapshot and updates the list (only when the
+// popover is visible, so hidden background ticks don't churn Fyne's renderer
+// cache), the tray menu, and the menu-bar icon state.
 func (a *App) refresh() {
 	a.all = a.mgr.Snapshot()
 	a.pruneViewState()
-	if a.win != nil {
+	if a.win != nil && a.popVisible {
 		a.applyFilter()
 	}
 	if !a.noTray {
@@ -387,6 +391,7 @@ func (a *App) reloadConfig() {
 	if a.variant != prevVariant {
 		a.buildPopoverContent()
 	}
+	a.trayMenuKey = ""
 	if runtime.GOOS == "linux" {
 		a.trayBuilt = false
 	}

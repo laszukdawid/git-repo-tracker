@@ -161,3 +161,37 @@ test("formatBadgeCount and relativeTime format edge cases cleanly", () => {
   assert.equal(Model.relativeTime("2026-12-26T12:00:00Z", now), "2d ago");
   assert.equal(Model.relativeTime("2026-12-01T12:00:00Z", now), "2026-12-01");
 });
+
+test("reposEqual and rootsEqual ignore volatile timestamps and detect UI changes", () => {
+  const baseA = [
+    { path: "/u/p/a", name: "a", branch: "main", upstream: "origin/main", detached: false, ahead: 0, behind: 1, staged: 0, modified: 0, deleted: 0, untracked: 0, linesAdded: 4, linesDeleted: 2, dirty: false, lastLocal: "2026-12-28T10:00:00Z", lastFetch: "2026-12-28T09:00:00Z", err: "", fetchErr: "", keepFresh: false },
+  ];
+  const baseB = [
+    { ...baseA[0], lastLocal: "2026-12-28T10:00:30Z", lastFetch: "2026-12-28T09:30:00Z" },
+  ];
+  assert.equal(Model.reposEqual(baseA, baseB), true);
+  assert.equal(Model.reposEqual(baseA, [{ ...baseB[0], behind: 2 }]), false);
+  assert.equal(Model.reposEqual(baseA, [{ ...baseB[0], keepFresh: true }]), false);
+
+  const rootsA = [{ path: "~/p", expanded: "/u/p", depth: 5, autoFetch: true }];
+  const rootsB = [{ path: "~/p", expanded: "/u/p", depth: 5, autoFetch: true }];
+  assert.equal(Model.rootsEqual(rootsA, rootsB), true);
+  assert.equal(Model.rootsEqual(rootsA, [{ ...rootsB[0], autoFetch: false }]), false);
+});
+
+test("pruneCollapsedGroups drops vanished groups and false entries", () => {
+  const roots = [{ path: "~/projects", expanded: "/home/u/projects" }];
+  const repos = [{ path: "/home/u/projects/a", name: "a", branch: "main", behind: 0 }];
+  const pruned = Model.pruneCollapsedGroups(
+    { "~/projects": true, "~/gone": true, "~/other": false },
+    repos,
+    roots,
+    "/home/u"
+  );
+  assert.equal(pruned.changed, true);
+  assert.deepEqual(pruned.map, { "~/projects": true });
+
+  const unchanged = Model.pruneCollapsedGroups(pruned.map, repos, roots, "/home/u");
+  assert.equal(unchanged.changed, false);
+  assert.deepEqual(unchanged.map, { "~/projects": true });
+});

@@ -133,6 +133,7 @@ func run(ctx context.Context, timeout time.Duration, repoPath string, args ...st
 	full := append([]string{"-C", repoPath}, args...)
 	cmd := exec.CommandContext(c, Binary(), full...)
 	cmd.Env = Env()
+	configureCommand(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"math"
 	"strconv"
+	"sync"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/theme"
@@ -64,6 +65,28 @@ func Base() fyne.Resource {
 		return theme.BrokenImageIcon()
 	}
 	return theme.NewThemedResource(fyne.NewStaticResource("tray.svg", data))
+}
+
+var (
+	basePNGOnce sync.Once
+	basePNGRes  fyne.Resource
+)
+
+// BasePNG returns a cached PNG rendering of the base commit-graph glyph. Non-macOS
+// hosts pass this to SetSystemTrayIcon so Fyne does not allocate a throwaway
+// software canvas to rasterize tray.svg on every state transition.
+func BasePNG() fyne.Resource {
+	basePNGOnce.Do(func() {
+		img := image.NewNRGBA(image.Rect(0, 0, Px, Px))
+		drawCommitGraph(img, glyphColor)
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			basePNGRes = Base()
+			return
+		}
+		basePNGRes = fyne.NewStaticResource("tray-base.png", buf.Bytes())
+	})
+	return basePNGRes
 }
 
 func FmtBadge(n int) string {
