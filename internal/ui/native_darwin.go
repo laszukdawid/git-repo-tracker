@@ -54,55 +54,57 @@ static void GRTKillLayerAnimations(NSView *view) {
 // read synchronously before the async block, and the title is copied into an
 // NSString, so we never touch click-time/Go-owned state after this returns.
 static void GRTPlacePopover(const char *title, double width, double height) {
-	NSString *needle = [[NSString alloc] initWithUTF8String:title];
-	NSPoint mouse = [NSEvent mouseLocation];
-	dispatch_async(dispatch_get_main_queue(), ^{
-		NSWindow *win = GRTFindWindow(needle);
-		if (win == nil) {
-			return;
-		}
-		// Pick the screen whose menu bar was clicked (multi-monitor aware).
-		NSScreen *screen = nil;
-		for (NSScreen *s in [NSScreen screens]) {
-			if (NSPointInRect(mouse, [s frame])) {
-				screen = s;
-				break;
+	@autoreleasepool {
+		NSString *needle = [[NSString alloc] initWithUTF8String:title];
+		NSPoint mouse = [NSEvent mouseLocation];
+		dispatch_async(dispatch_get_main_queue(), ^{
+			NSWindow *win = GRTFindWindow(needle);
+			if (win == nil) {
+				return;
 			}
-		}
-		if (screen == nil) {
-			screen = [NSScreen mainScreen];
-		}
-		if (screen != nil) {
-			NSRect visible = [screen visibleFrame];
-			double margin = 6.0;
-			double x = mouse.x - width / 2.0; // center under the icon/cursor
-			if (x + width > NSMaxX(visible) - margin) {
-				x = NSMaxX(visible) - width - margin;
+			// Pick the screen whose menu bar was clicked (multi-monitor aware).
+			NSScreen *screen = nil;
+			for (NSScreen *s in [NSScreen screens]) {
+				if (NSPointInRect(mouse, [s frame])) {
+					screen = s;
+					break;
+				}
 			}
-			if (x < NSMinX(visible) + margin) {
-				x = NSMinX(visible) + margin;
+			if (screen == nil) {
+				screen = [NSScreen mainScreen];
 			}
-			double y = NSMaxY(visible) - height - margin; // just under the menu bar
-			[win setFrame:NSMakeRect(x, y, width, height) display:YES animate:NO];
-			[win setLevel:NSStatusWindowLevel];
-		}
-		// Round the window corners. The content view's layer clips its (opaque)
-		// GL subview to a rounded rect; the corners outside it fall back to the
-		// window's clear background, so they're transparent — giving real rounded
-		// corners plus a drop shadow, without needing a transparent GL framebuffer.
-		[win setOpaque:NO];
-		[win setBackgroundColor:[NSColor clearColor]];
-		[win setHasShadow:YES];
-		NSView *cv = [win contentView];
-		if (cv != nil) {
-			[cv setWantsLayer:YES];
-			cv.layer.cornerRadius = 20.0;
-			cv.layer.masksToBounds = YES;
-			GRTKillLayerAnimations(cv); // no implicit scale animation on resize
-		}
-		[NSApp activateIgnoringOtherApps:YES];
-		[win makeKeyAndOrderFront:nil];
-	});
+			if (screen != nil) {
+				NSRect visible = [screen visibleFrame];
+				double margin = 6.0;
+				double x = mouse.x - width / 2.0; // center under the icon/cursor
+				if (x + width > NSMaxX(visible) - margin) {
+					x = NSMaxX(visible) - width - margin;
+				}
+				if (x < NSMinX(visible) + margin) {
+					x = NSMinX(visible) + margin;
+				}
+				double y = NSMaxY(visible) - height - margin; // just under the menu bar
+				[win setFrame:NSMakeRect(x, y, width, height) display:YES animate:NO];
+				[win setLevel:NSStatusWindowLevel];
+			}
+			// Round the window corners. The content view's layer clips its (opaque)
+			// GL subview to a rounded rect; the corners outside it fall back to the
+			// window's clear background, so they're transparent — giving real rounded
+			// corners plus a drop shadow, without needing a transparent GL framebuffer.
+			[win setOpaque:NO];
+			[win setBackgroundColor:[NSColor clearColor]];
+			[win setHasShadow:YES];
+			NSView *cv = [win contentView];
+			if (cv != nil) {
+				[cv setWantsLayer:YES];
+				cv.layer.cornerRadius = 20.0;
+				cv.layer.masksToBounds = YES;
+				GRTKillLayerAnimations(cv); // no implicit scale animation on resize
+			}
+			[NSApp activateIgnoringOtherApps:YES];
+			[win makeKeyAndOrderFront:nil];
+		});
+	}
 }
 
 // GRTResizePopover changes the popover's height (and width) while keeping its
@@ -110,51 +112,55 @@ static void GRTPlacePopover(const char *title, double width, double height) {
 // bar. Unlike GRTPlacePopover it never reads the cursor, so it can run while the
 // user types in the search field without the window hopping to the pointer.
 static void GRTResizePopover(const char *title, double width, double height) {
-	NSString *needle = [[NSString alloc] initWithUTF8String:title];
-	dispatch_async(dispatch_get_main_queue(), ^{
-		NSWindow *win = GRTFindWindow(needle);
-		if (win == nil) {
-			return;
-		}
-		NSRect f = [win frame];
-		double top = NSMaxY(f);  // current top edge (origin is bottom-left)
-		double y = top - height; // keep the top fixed; extend/retract the bottom
-		// Suppress implicit layer animations for this geometry change too, so the
-		// resize snaps instead of scaling the old content into the new bounds.
-		[CATransaction begin];
-		[CATransaction setDisableActions:YES];
-		[win setFrame:NSMakeRect(f.origin.x, y, width, height) display:YES animate:NO];
-		[CATransaction commit];
-	});
+	@autoreleasepool {
+		NSString *needle = [[NSString alloc] initWithUTF8String:title];
+		dispatch_async(dispatch_get_main_queue(), ^{
+			NSWindow *win = GRTFindWindow(needle);
+			if (win == nil) {
+				return;
+			}
+			NSRect f = [win frame];
+			double top = NSMaxY(f);  // current top edge (origin is bottom-left)
+			double y = top - height; // keep the top fixed; extend/retract the bottom
+			// Suppress implicit layer animations for this geometry change too, so the
+			// resize snaps instead of scaling the old content into the new bounds.
+			[CATransaction begin];
+			[CATransaction setDisableActions:YES];
+			[win setFrame:NSMakeRect(f.origin.x, y, width, height) display:YES animate:NO];
+			[CATransaction commit];
+		});
+	}
 }
 
 // GRTApplyVibrancy is best-effort macOS blur. It often won't show through Fyne's
 // opaque GL canvas, so it is gated behind an env var rather than enabled by default.
 static void GRTApplyVibrancy(const char *title) {
-	NSString *needle = [[NSString alloc] initWithUTF8String:title];
-	dispatch_async(dispatch_get_main_queue(), ^{
-		NSWindow *win = GRTFindWindow(needle);
-		if (win == nil) {
-			return;
-		}
-		[win setOpaque:NO];
-		[win setBackgroundColor:[NSColor clearColor]];
-		NSView *content = [win contentView];
-		if (content == nil) {
-			return;
-		}
-		for (NSView *sub in [content subviews]) {
-			if ([sub isKindOfClass:[NSVisualEffectView class]]) {
-				return; // already applied
+	@autoreleasepool {
+		NSString *needle = [[NSString alloc] initWithUTF8String:title];
+		dispatch_async(dispatch_get_main_queue(), ^{
+			NSWindow *win = GRTFindWindow(needle);
+			if (win == nil) {
+				return;
 			}
-		}
-		NSVisualEffectView *fx = [[NSVisualEffectView alloc] initWithFrame:[content bounds]];
-		[fx setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
-		[fx setMaterial:NSVisualEffectMaterialHUDWindow];
-		[fx setBlendingMode:NSVisualEffectBlendingModeBehindWindow];
-		[fx setState:NSVisualEffectStateActive];
-		[content addSubview:fx positioned:NSWindowBelow relativeTo:nil];
-	});
+			[win setOpaque:NO];
+			[win setBackgroundColor:[NSColor clearColor]];
+			NSView *content = [win contentView];
+			if (content == nil) {
+				return;
+			}
+			for (NSView *sub in [content subviews]) {
+				if ([sub isKindOfClass:[NSVisualEffectView class]]) {
+					return; // already applied
+				}
+			}
+			NSVisualEffectView *fx = [[NSVisualEffectView alloc] initWithFrame:[content bounds]];
+			[fx setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+			[fx setMaterial:NSVisualEffectMaterialHUDWindow];
+			[fx setBlendingMode:NSVisualEffectBlendingModeBehindWindow];
+			[fx setState:NSVisualEffectStateActive];
+			[content addSubview:fx positioned:NSWindowBelow relativeTo:nil];
+		});
+	}
 }
 
 // GRTSetMenuBarAgent removes the Dock icon at runtime by switching the process to
@@ -188,31 +194,35 @@ static void GRTActivateApp(void) {
 // invoked from another thread (guarding against a dispatch_sync-to-self deadlock).
 static char *GRTChooseFolder(const char *initialDir) {
 	__block char *result = NULL;
-	NSString *start = (initialDir != NULL && initialDir[0] != '\0')
-		? [[NSString alloc] initWithUTF8String:initialDir] : nil;
-	void (^work)(void) = ^{
-		NSOpenPanel *panel = [NSOpenPanel openPanel];
-		panel.canChooseFiles = NO;
-		panel.canChooseDirectories = YES;
-		panel.allowsMultipleSelection = NO;
-		panel.canCreateDirectories = YES;
-		panel.prompt = @"Choose";
-		if (start != nil) {
-			panel.directoryURL = [NSURL fileURLWithPath:start isDirectory:YES];
-		}
-		[NSApp activateIgnoringOtherApps:YES];
-		if ([panel runModal] == NSModalResponseOK) {
-			NSURL *url = [[panel URLs] firstObject];
-			const char *p = url != nil ? [[url path] fileSystemRepresentation] : NULL;
-			if (p != NULL) {
-				result = strdup(p);
+	@autoreleasepool {
+		NSString *start = (initialDir != NULL && initialDir[0] != '\0')
+			? [[NSString alloc] initWithUTF8String:initialDir] : nil;
+		void (^work)(void) = ^{
+			@autoreleasepool {
+				NSOpenPanel *panel = [NSOpenPanel openPanel];
+				panel.canChooseFiles = NO;
+				panel.canChooseDirectories = YES;
+				panel.allowsMultipleSelection = NO;
+				panel.canCreateDirectories = YES;
+				panel.prompt = @"Choose";
+				if (start != nil) {
+					panel.directoryURL = [NSURL fileURLWithPath:start isDirectory:YES];
+				}
+				[NSApp activateIgnoringOtherApps:YES];
+				if ([panel runModal] == NSModalResponseOK) {
+					NSURL *url = [[panel URLs] firstObject];
+					const char *p = url != nil ? [[url path] fileSystemRepresentation] : NULL;
+					if (p != NULL) {
+						result = strdup(p);
+					}
+				}
 			}
+		};
+		if ([NSThread isMainThread]) {
+			work();
+		} else {
+			dispatch_sync(dispatch_get_main_queue(), work);
 		}
-	};
-	if ([NSThread isMainThread]) {
-		work();
-	} else {
-		dispatch_sync(dispatch_get_main_queue(), work);
 	}
 	return result;
 }

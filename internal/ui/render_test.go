@@ -295,3 +295,122 @@ func TestCustomWidgetsRender(t *testing.T) {
 	assertRenders(t, newTextAction("Add directory", theme.ContentAddIcon(), theme.ColorNamePrimary, pal.rowName, nil), 140)
 	assertRenders(t, newGroupHeaderRow(pal, nil), 360)
 }
+
+func TestGlyphReusedAcrossStates(t *testing.T) {
+	test.NewApp().Settings().SetTheme(glassTheme{variant: theme.VariantDark, forced: true})
+	pal := paletteFor(theme.VariantDark)
+
+	row := newRepoRow(nil, pal)
+	initialGlyph := row.statusGlyph
+	for _, repo := range []monitor.RepoState{
+		{Path: "/w/a", Name: "a", Branch: "main"},
+		{Path: "/w/b", Name: "b", Branch: "main", Behind: 3},
+		{Path: "/w/c", Name: "c", Branch: "main", Dirty: true},
+		{Path: "/w/d", Name: "d", Branch: "main", FetchErr: "timeout"},
+	} {
+		row.Configure(repo, false, false, nil, nil, nil, nil, nil)
+		assertRenders(t, row, 360)
+		if row.statusGlyph != initialGlyph {
+			t.Fatal("repoRow allocated a new glyph instead of reusing its statusGlyph")
+		}
+	}
+
+	hdr := newGroupHeaderRow(pal, nil)
+	initialChevron := hdr.chevron
+	hdr.Configure("~/projects", 3, 1, false)
+	assertRenders(t, hdr, 360)
+	hdr.Configure("~/projects", 3, 1, true)
+	assertRenders(t, hdr, 360)
+	if hdr.chevron != initialChevron {
+		t.Fatal("groupHeaderRow allocated a new chevron instead of reusing it")
+	}
+}
+
+func TestExpandedRowHeightMatchesWidgetMinSize(t *testing.T) {
+	test.NewApp().Settings().SetTheme(glassTheme{variant: theme.VariantDark, forced: true})
+	pal := paletteFor(theme.VariantDark)
+	a := &App{pal: pal, details: map[string]*monitor.Details{}}
+
+	now := time.Now()
+	cases := []struct {
+		name   string
+		repo   monitor.RepoState
+		detail *monitor.Details
+	}{
+		{
+			name: "loading",
+			repo: monitor.RepoState{Path: "/w/loading", Name: "api", Branch: "main"},
+		},
+		{
+			name: "error without details",
+			repo: monitor.RepoState{Path: "/w/err", Name: "api", Branch: "main", FetchErr: "auth failed"},
+		},
+		{
+			name: "full details with messages",
+			repo: monitor.RepoState{Path: "/w/full", Name: "api", Branch: "main", Behind: 2},
+			detail: &monitor.Details{
+				Path: "/w/full", OriginRef: "origin/main",
+				LocalHash: "abc1234", LocalTime: now, LocalMsg: "local commit",
+				OriginHash: "def5678", OriginTime: now, OriginMsg: "origin commit",
+			},
+		},
+		{
+			name: "error plus partial details and wrapped branch",
+			repo: monitor.RepoState{Path: "/w/wrap", Name: "hoot", Branch: "PLATFORM-1553-cache-update-check", Err: "boom"},
+			detail: &monitor.Details{
+				Path: "/w/wrap", OriginRef: "origin/main",
+				LocalHash: "abc1234", LocalTime: now,
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a.details[tc.repo.Path] = tc.detail
+			probe := newPopoverRow(nil, pal, nil)
+			probe.Configure(popoverItem{repo: tc.repo}, true, false, tc.detail, nil, nil, nil, nil)
+			want := probe.MinSize().Height
+			probe.repo.deactivate()
+
+			if got := a.expandedRowHeight(tc.repo); got != want {
+				t.Errorf("expandedRowHeight = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestDeactivateRowsStopsMarqueesAndAllowsReconfigure(t *testing.T) {
+	test.NewApp().Settings().SetTheme(glassTheme{variant: theme.VariantDark, forced: true})
+	pal := paletteFor(theme.VariantDark)
+	a := &App{pal: pal, activeRows: map[*popoverRow]struct{}{}}
+
+	row := newPopoverRow(nil, pal, nil)
+	repo := monitor.RepoState{Path: "/w/long", Name: "long", Branch: "main", Behind: 1}
+	detail := &monitor.Details{
+		Path:      "/very/long/repository/path/that/certainly/overflows/a/narrow/detail/column",
+		OriginRef: "origin/main", LocalHash: "a1b2c3", LocalMsg: "a very long commit message that overflows",
+	}
+	row.Configure(popoverItem{repo: repo}, true, false, detail, nil, nil, nil, nil)
+	a.activeRows[row] = struct{}{}
+	for _, m := range row.repo.marquees {
+		m.Resize(fyne.NewSize(80, 14))
+	}
+	if len(row.repo.marquees) == 0 {
+		t.Fatal("expected marquees to be created for expanded row")
+	}
+
+	a.deactivateRows()
+	if len(a.activeRows) != 0 {
+		t.Fatalf("activeRows still has %d entries after deactivateRows", len(a.activeRows))
+	}
+	if len(row.repo.marquees) != 0 || row.repo.detailMade {
+		t.Fatal("deactivateRows did not clear marquees and detailMade state")
+	}
+
+	// Reconfiguring with the same repo/detail must rebuild marquees cleanly.
+	row.Configure(popoverItem{repo: repo}, true, false, detail, nil, nil, nil, nil)
+	if len(row.repo.marquees) == 0 {
+		t.Fatal("reconfiguring after deactivateRows did not rebuild marquees")
+	}
+	row.repo.deactivate()
+}

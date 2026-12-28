@@ -20,12 +20,10 @@ const (
 	glyphError                         // "!" on a filled disc (fetch/status error)
 )
 
-// glyph is a tiny single-colour status/disclosure mark drawn from canvas
-// primitives (two strokes, or a filled dot) rather than an SVG. Fyne's SVG
-// colouriser only recolours *fill* and skips fill="none", so it can't tint the
-// stroke-based line icons the design (option 3a) uses — the arrow, check and
-// chevron are therefore drawn directly here and coloured straight from the
-// palette, which also lets them repaint on a theme flip like the rest of the row.
+// glyph is a tiny single-colour status/disclosure mark drawn from reusable
+// canvas primitives rather than an SVG. Reusing one glyph widget per list row
+// (mutated via Set) avoids allocating a new widget and registering a new
+// renderer in Fyne's global renderer cache on every list refresh.
 //
 // Coordinates below are expressed in the design's 24×24 viewBox and scaled to the
 // glyph's actual box in Layout, so the on-screen stroke width matches the mock
@@ -42,6 +40,15 @@ func newGlyph(kind glyphKind, col color.Color, box, stroke float32) *glyph {
 	g := &glyph{kind: kind, col: col, box: box, stroke: stroke}
 	g.ExtendBaseWidget(g)
 	return g
+}
+
+// Set updates the glyph's appearance in place without replacing the widget.
+func (g *glyph) Set(kind glyphKind, col color.Color, box, stroke float32) {
+	if g.kind == kind && g.col == col && g.box == box && g.stroke == stroke {
+		return
+	}
+	g.kind, g.col, g.box, g.stroke = kind, col, box, stroke
+	g.Refresh()
 }
 
 // segs returns the line segments (x1,y1,x2,y2) making up a stroked glyph, in
@@ -62,40 +69,29 @@ func (g *glyph) segs() [][4]float32 {
 }
 
 func (g *glyph) CreateRenderer() fyne.WidgetRenderer {
-	r := &glyphRenderer{g: g}
-	switch g.kind {
-	case glyphDirty:
-		r.dot = canvas.NewCircle(g.col)
-		r.objects = []fyne.CanvasObject{r.dot}
-	case glyphError:
-		// A red disc with a white exclamation, echoing the tray's error badge.
-		r.disc = canvas.NewCircle(g.col)
-		r.exBar = canvas.NewLine(chipSelectedText)
-		r.exDot = canvas.NewCircle(chipSelectedText)
-		r.objects = []fyne.CanvasObject{r.disc, r.exBar, r.exDot}
-	default:
-		for _, s := range g.segs() {
-			ln := canvas.NewLine(g.col)
-			ln.StrokeWidth = g.stroke // rescaled to box units in Layout
-			r.lines = append(r.lines, lineSeg{line: ln, pts: s})
-			r.objects = append(r.objects, ln)
-		}
+	disc := canvas.NewCircle(g.col)
+	exDot := canvas.NewCircle(chipSelectedText)
+	lines := [3]*canvas.Line{
+		canvas.NewLine(g.col),
+		canvas.NewLine(g.col),
+		canvas.NewLine(g.col),
 	}
+	r := &glyphRenderer{
+		g:       g,
+		disc:    disc,
+		exDot:   exDot,
+		lines:   lines,
+		objects: []fyne.CanvasObject{disc, lines[0], lines[1], lines[2], exDot},
+	}
+	r.syncObjects(g.Size())
 	return r
-}
-
-type lineSeg struct {
-	line *canvas.Line
-	pts  [4]float32
 }
 
 type glyphRenderer struct {
 	g       *glyph
-	dot     *canvas.Circle // dirty
-	disc    *canvas.Circle // error badge background
-	exBar   *canvas.Line   // error exclamation stem
-	exDot   *canvas.Circle // error exclamation dot
-	lines   []lineSeg
+	disc    *canvas.Circle  // dirty dot or error disc
+	exDot   *canvas.Circle  // error exclamation dot
+	lines   [3]*canvas.Line // stroked glyph segments or error stem (lines[0])
 	objects []fyne.CanvasObject
 }
 
@@ -105,56 +101,75 @@ func (r *glyphRenderer) MinSize() fyne.Size { return fyne.NewSize(r.g.box, r.g.b
 // given, scaled from the 24-unit viewBox — so a glyph placed in a taller/wider slot
 // (e.g. the 18px status column) stays its true size rather than stretching to fill.
 func (r *glyphRenderer) Layout(size fyne.Size) {
+	r.syncObjects(size)
+}
+
+func (r *glyphRenderer) Refresh() {
+	r.syncObjects(r.g.Size())
+}
+
+func (r *glyphRenderer) syncObjects(size fyne.Size) {
 	side := r.g.box
-	if m := min(size.Width, size.Height); side > m {
-		side = m
+	if size.Width > 0 && size.Height > 0 {
+		if m := min(size.Width, size.Height); side > m {
+			side = m
+		}
 	}
 	offX := (size.Width - side) / 2
 	offY := (size.Height - side) / 2
 	scale := side / 24
 
-	if r.dot != nil {
-		r.dot.Move(fyne.NewPos(offX, offY))
-		r.dot.Resize(fyne.NewSize(side, side))
-		return
-	}
-	if r.disc != nil {
+	switch r.g.kind {
+	case glyphDirty:
+		r.disc.FillColor = r.g.col
 		r.disc.Move(fyne.NewPos(offX, offY))
 		r.disc.Resize(fyne.NewSize(side, side))
-		r.exBar.Position1 = fyne.NewPos(offX+12*scale, offY+6.5*scale)
-		r.exBar.Position2 = fyne.NewPos(offX+12*scale, offY+13*scale)
-		r.exBar.StrokeWidth = r.g.stroke * scale
+		r.disc.Show()
+		r.disc.Refresh()
+		r.exDot.Hide()
+		for _, ln := range r.lines {
+			ln.Hide()
+		}
+	case glyphError:
+		r.disc.FillColor = r.g.col
+		r.disc.Move(fyne.NewPos(offX, offY))
+		r.disc.Resize(fyne.NewSize(side, side))
+		r.disc.Show()
+		r.disc.Refresh()
+
+		stem := r.lines[0]
+		stem.StrokeColor = chipSelectedText
+		stem.Position1 = fyne.NewPos(offX+12*scale, offY+6.5*scale)
+		stem.Position2 = fyne.NewPos(offX+12*scale, offY+13*scale)
+		stem.StrokeWidth = r.g.stroke * scale
+		stem.Show()
+		stem.Refresh()
+		r.lines[1].Hide()
+		r.lines[2].Hide()
+
 		dr := 1.5 * scale
+		r.exDot.FillColor = chipSelectedText
 		r.exDot.Move(fyne.NewPos(offX+12*scale-dr, offY+17*scale-dr))
 		r.exDot.Resize(fyne.NewSize(2*dr, 2*dr))
-		return
-	}
-	for _, s := range r.lines {
-		s.line.Position1 = fyne.NewPos(offX+s.pts[0]*scale, offY+s.pts[1]*scale)
-		s.line.Position2 = fyne.NewPos(offX+s.pts[2]*scale, offY+s.pts[3]*scale)
-		s.line.StrokeWidth = r.g.stroke * scale
-		s.line.Refresh()
-	}
-}
-
-func (r *glyphRenderer) Refresh() {
-	if r.dot != nil {
-		r.dot.FillColor = r.g.col
-		r.dot.Refresh()
-		return
-	}
-	if r.disc != nil {
-		r.disc.FillColor = r.g.col
-		r.exBar.StrokeColor = chipSelectedText
-		r.exDot.FillColor = chipSelectedText
-		r.disc.Refresh()
-		r.exBar.Refresh()
+		r.exDot.Show()
 		r.exDot.Refresh()
-		return
-	}
-	for _, s := range r.lines {
-		s.line.StrokeColor = r.g.col
-		s.line.Refresh()
+	default:
+		r.disc.Hide()
+		r.exDot.Hide()
+		segs := r.g.segs()
+		for i, ln := range r.lines {
+			if i >= len(segs) {
+				ln.Hide()
+				continue
+			}
+			pts := segs[i]
+			ln.StrokeColor = r.g.col
+			ln.Position1 = fyne.NewPos(offX+pts[0]*scale, offY+pts[1]*scale)
+			ln.Position2 = fyne.NewPos(offX+pts[2]*scale, offY+pts[3]*scale)
+			ln.StrokeWidth = r.g.stroke * scale
+			ln.Show()
+			ln.Refresh()
+		}
 	}
 }
 

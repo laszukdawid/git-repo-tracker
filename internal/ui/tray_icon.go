@@ -1,7 +1,10 @@
 package ui
 
 import (
+	"runtime"
 	"strconv"
+
+	"fyne.io/fyne/v2"
 
 	"github.com/laszukdawid/git-repo-tracker/internal/ui/trayicon"
 )
@@ -53,5 +56,12 @@ func (a *App) updateTrayIcon() {
 		return
 	}
 	a.trayKey = key
-	a.desk.SetSystemTrayIcon(trayicon.Resource(state, count))
+	var res fyne.Resource
+	if runtime.GOOS != "darwin" && (state == trayicon.Synced || state == trayicon.Fetching) {
+		// Pre-rendered PNG avoids Fyne's per-call software canvas SVG rasterizer on Linux.
+		res = trayicon.BasePNG()
+	} else {
+		res = trayicon.Resource(state, count)
+	}
+	a.desk.SetSystemTrayIcon(res)
 }

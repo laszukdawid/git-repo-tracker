@@ -47,6 +47,70 @@ function defaultStatus() {
   }
 }
 
+function repoFieldsEqual(a, b) {
+  if (a === b) return true
+  if (!a || !b) return false
+  return a.path === b.path &&
+    a.name === b.name &&
+    a.branch === b.branch &&
+    a.upstream === b.upstream &&
+    a.detached === b.detached &&
+    a.ahead === b.ahead &&
+    a.behind === b.behind &&
+    a.staged === b.staged &&
+    a.modified === b.modified &&
+    a.deleted === b.deleted &&
+    a.untracked === b.untracked &&
+    a.linesAdded === b.linesAdded &&
+    a.linesDeleted === b.linesDeleted &&
+    a.dirty === b.dirty &&
+    a.err === b.err &&
+    a.fetchErr === b.fetchErr &&
+    a.keepFresh === b.keepFresh
+}
+
+function reposEqual(a, b) {
+  if (a === b) return true
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+  for (var i = 0; i < a.length; i++) {
+    if (!repoFieldsEqual(a[i], b[i])) return false
+  }
+  return true
+}
+
+function rootsEqual(a, b) {
+  if (a === b) return true
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+  for (var i = 0; i < a.length; i++) {
+    var ra = a[i]
+    var rb = b[i]
+    if (!ra || !rb) return false
+    if (ra.path !== rb.path || ra.expanded !== rb.expanded || ra.depth !== rb.depth || ra.autoFetch !== rb.autoFetch) {
+      return false
+    }
+  }
+  return true
+}
+
+function pruneCollapsedGroups(collapsedMap, repos, roots, homeDir) {
+  var src = collapsedMap || {}
+  var liveGroups = groupRepos(repos, roots, { homeDir: homeDir || "" })
+  var live = {}
+  for (var i = 0; i < liveGroups.length; i++) {
+    live[liveGroups[i].name] = true
+  }
+  var next = {}
+  var changed = false
+  for (var k in src) {
+    if (src[k] === true && live[k]) {
+      next[k] = true
+    } else {
+      changed = true
+    }
+  }
+  return { map: next, changed: changed }
+}
+
 function normalizeRepo(raw) {
   if (!raw || typeof raw !== "object") return null
   var path = clampString(raw.path, 512).trim()
@@ -431,6 +495,9 @@ if (typeof module !== "undefined") {
     clampInt: clampInt,
     defaultStatus: defaultStatus,
     parseStatus: parseStatus,
+    reposEqual: reposEqual,
+    rootsEqual: rootsEqual,
+    pruneCollapsedGroups: pruneCollapsedGroups,
     parseDetails: parseDetails,
     parseUpdateAll: parseUpdateAll,
     basename: basename,

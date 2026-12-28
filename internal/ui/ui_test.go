@@ -203,5 +203,49 @@ func TestCompositedIsValidPNG(t *testing.T) {
 	}
 }
 
+func TestBasePNGIsCachedValidPNG(t *testing.T) {
+	first := trayicon.BasePNG()
+	second := trayicon.BasePNG()
+	if first != second {
+		t.Fatal("BasePNG should return a cached resource")
+	}
+	img, err := png.Decode(bytes.NewReader(first.Content()))
+	if err != nil {
+		t.Fatalf("BasePNG is not valid PNG: %v", err)
+	}
+	if b := img.Bounds(); b.Dx() != trayicon.Px || b.Dy() != trayicon.Px {
+		t.Errorf("BasePNG size = %dx%d, want %dx%d", b.Dx(), b.Dy(), trayicon.Px, trayicon.Px)
+	}
+}
+
+func TestTrayMenuSignatureDetectsChanges(t *testing.T) {
+	base := []monitor.RepoState{
+		{Path: "/w/a", Name: "a", Branch: "main", Behind: 2, LastLocal: time.Now()},
+		{Path: "/w/b", Name: "b", Branch: "dev", Dirty: true, LastFetch: time.Now()},
+	}
+	sig1 := trayMenuSignature(base)
+
+	// Volatile timestamp bumps must not alter the signature.
+	same := append([]monitor.RepoState(nil), base...)
+	same[0].LastLocal = same[0].LastLocal.Add(time.Minute)
+	same[1].LastFetch = same[1].LastFetch.Add(time.Minute)
+	if sig2 := trayMenuSignature(same); sig2 != sig1 {
+		t.Fatalf("timestamp-only change altered trayMenuSignature: %q != %q", sig2, sig1)
+	}
+
+	// Visible status changes must alter the signature.
+	changed := append([]monitor.RepoState(nil), base...)
+	changed[0].Behind = 3
+	if sig3 := trayMenuSignature(changed); sig3 == sig1 {
+		t.Fatal("behind count change did not alter trayMenuSignature")
+	}
+
+	errored := append([]monitor.RepoState(nil), base...)
+	errored[1].FetchErr = "auth"
+	if sig4 := trayMenuSignature(errored); sig4 == sig1 {
+		t.Fatal("fetch error did not alter trayMenuSignature")
+	}
+}
+
 // ensure the resource interface is what we think (compile-time guard for the test).
 var _ fyne.Resource = (*theme.ThemedResource)(nil)

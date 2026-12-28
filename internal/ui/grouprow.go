@@ -5,7 +5,6 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
-	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/laszukdawid/git-repo-tracker/internal/monitor"
@@ -48,18 +47,18 @@ type groupHeaderRow struct {
 	behind    int
 	collapsed bool
 
-	glyphSlot *fyne.Container
-	path      *canvas.Text
-	repos     *canvas.Text
-	pillBg    *canvas.Rectangle
-	pillTxt   *canvas.Text
+	chevron *glyph
+	path    *canvas.Text
+	repos   *canvas.Text
+	pillBg  *canvas.Rectangle
+	pillTxt *canvas.Text
 
 	onToggle func(string)
 }
 
 func newGroupHeaderRow(pal palette, onToggle func(string)) *groupHeaderRow {
 	h := &groupHeaderRow{pal: pal, onToggle: onToggle}
-	h.glyphSlot = container.NewStack()
+	h.chevron = newGlyph(glyphChevron, pal.faint, groupChevron, 1.7)
 	h.path = canvas.NewText("", pal.detailKey)
 	h.path.TextStyle = fyne.TextStyle{Monospace: true, Bold: true}
 	h.path.TextSize = groupPathSz
@@ -84,8 +83,7 @@ func (h *groupHeaderRow) Configure(root string, count, behind int, collapsed boo
 	if collapsed {
 		kind = glyphChevronRight
 	}
-	h.glyphSlot.RemoveAll()
-	h.glyphSlot.Add(newGlyph(kind, h.pal.faint, groupChevron, 1.7))
+	h.chevron.Set(kind, h.pal.faint, groupChevron, 1.7)
 
 	h.path.Text = root
 	h.repos.Text = fmt.Sprintf("%d repos", count)
@@ -112,7 +110,7 @@ func (h *groupHeaderRow) CreateRenderer() fyne.WidgetRenderer {
 	return &groupHeaderRenderer{
 		h:       h,
 		bg:      bg,
-		objects: []fyne.CanvasObject{bg, h.glyphSlot, h.path, h.repos, h.pillBg, h.pillTxt},
+		objects: []fyne.CanvasObject{bg, h.chevron, h.path, h.repos, h.pillBg, h.pillTxt},
 	}
 }
 
@@ -142,8 +140,8 @@ func (r *groupHeaderRenderer) Layout(size fyne.Size) {
 	ch := r.contentHeight()
 	top := float32(groupTopPad)
 
-	r.h.glyphSlot.Move(fyne.NewPos(groupHPad, top+(ch-groupChevron)/2))
-	r.h.glyphSlot.Resize(fyne.NewSize(groupChevron, groupChevron))
+	r.h.chevron.Move(fyne.NewPos(groupHPad, top+(ch-groupChevron)/2))
+	r.h.chevron.Resize(fyne.NewSize(groupChevron, groupChevron))
 
 	x := float32(groupHPad + groupChevron + groupPathGap)
 	ps := r.h.path.MinSize()
@@ -190,6 +188,7 @@ type popoverRow struct {
 	repo          *repoRow
 	header        *groupHeaderRow
 	showingHeader bool
+	onDestroy     func(*popoverRow)
 }
 
 func newPopoverRow(tips *tooltipLayer, pal palette, onToggleGroup func(string)) *popoverRow {
@@ -243,4 +242,9 @@ func (r *popoverRowRenderer) Layout(size fyne.Size) {
 func (r *popoverRowRenderer) MinSize() fyne.Size           { return r.p.active().MinSize() }
 func (r *popoverRowRenderer) Refresh()                     { r.p.active().Refresh() }
 func (r *popoverRowRenderer) Objects() []fyne.CanvasObject { return r.objects }
-func (r *popoverRowRenderer) Destroy()                     {}
+func (r *popoverRowRenderer) Destroy() {
+	r.p.repo.deactivate()
+	if r.p.onDestroy != nil {
+		r.p.onDestroy(r.p)
+	}
+}

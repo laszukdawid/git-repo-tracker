@@ -82,6 +82,14 @@ func useSplashPopover() bool {
 // theme change: the custom colours below are baked into canvas objects, so they
 // only pick up a new variant when the content is recreated here.
 func (a *App) buildPopoverContent() {
+	if a.resizeAnim != nil {
+		a.resizeAnim.Stop()
+		a.resizeAnim = nil
+	}
+	a.deactivateRows()
+	if a.tips != nil {
+		a.tips.hide()
+	}
 	// Build the entry without its OnChanged first: restoring the preserved query via
 	// SetText below must not fire applyFilter against the half-built content (stale
 	// list/footer, premature resize). Wire OnChanged once the text is in place.
@@ -140,7 +148,30 @@ func (a *App) buildPopoverContent() {
 	// toggled open via the tray icon (Fyne routes typed runes to the canvas's
 	// focused object).
 	a.win.Canvas().Focus(a.search)
-	a.applyFilter() // populate rows + status for the freshly built content
+	if a.popVisible {
+		a.applyFilter() // populate rows + status for the freshly built content
+	} else {
+		a.updateFooter()
+	}
+}
+
+// deactivateRows stops running marquees/spinners on tracked active rows so
+// hidden or replaced widget trees never keep infinite animations ticking.
+func (a *App) deactivateRows() {
+	for row := range a.activeRows {
+		row.repo.deactivate()
+		delete(a.activeRows, row)
+	}
+}
+
+func (a *App) deactivateInactiveRows() {
+	for row := range a.activeRows {
+		p := row.repo.repo.Path
+		if p != a.expandedPath && !a.pulling[p] {
+			row.repo.deactivate()
+			delete(a.activeRows, row)
+		}
+	}
 }
 
 // hidePopover hides the window and clears the visibility flag the tray toggle
@@ -150,6 +181,10 @@ func (a *App) hidePopover() {
 	if a.resizeAnim != nil {
 		a.resizeAnim.Stop() // don't keep resizing a hidden window
 		a.resizeAnim = nil
+	}
+	a.deactivateRows()
+	if a.tips != nil {
+		a.tips.hide()
 	}
 	if a.optionsPanel != nil {
 		a.optionsPanel.Hide()
@@ -168,7 +203,15 @@ func (a *App) showWindow() {
 		a.resizeAnim.Stop() // don't carry a stale animation across a hide/show
 		a.resizeAnim = nil
 	}
-	a.refresh()
+	a.all = a.mgr.Snapshot()
+	a.pruneViewState()
+	a.suppressAutoResize = true
+	a.applyFilter()
+	a.suppressAutoResize = false
+	if !a.noTray {
+		a.rebuildTray()
+		a.updateTrayIcon()
+	}
 	h := a.desiredPopoverHeight()
 	a.popoverH = h
 	a.win.Resize(fyne.NewSize(popoverWidth, h))
@@ -198,7 +241,11 @@ func (a *App) maybeFollowSystemTheme() {
 func (a *App) listLen() int { return len(a.visible) }
 
 func (a *App) listCreate() fyne.CanvasObject {
-	return newPopoverRow(a.tips, a.pal, a.toggleGroup)
+	row := newPopoverRow(a.tips, a.pal, a.toggleGroup)
+	row.onDestroy = func(r *popoverRow) {
+		delete(a.activeRows, r)
+	}
+	return row
 }
 
 func (a *App) listUpdate(id widget.ListItemID, o fyne.CanvasObject) {
@@ -208,10 +255,21 @@ func (a *App) listUpdate(id widget.ListItemID, o fyne.CanvasObject) {
 	it := a.visible[id]
 	row := o.(*popoverRow)
 	if it.header {
+		delete(a.activeRows, row)
 		row.Configure(it, false, false, nil, nil, nil, nil, nil)
 	} else {
 		p := it.repo.Path
-		row.Configure(it, a.expandedPath == p, a.pulling[p], a.details[p],
+		expanded := a.expandedPath == p
+		pulling := a.pulling[p]
+		if expanded || pulling {
+			if a.activeRows == nil {
+				a.activeRows = map[*popoverRow]struct{}{}
+			}
+			a.activeRows[row] = struct{}{}
+		} else {
+			delete(a.activeRows, row)
+		}
+		row.Configure(it, expanded, pulling, a.details[p],
 			a.toggleExpand, a.pullRepo, a.toggleKeepFresh, a.activate)
 	}
 	a.list.SetItemHeight(id, row.MinSize().Height)
@@ -257,7 +315,7 @@ func (a *App) fetchDetails(r monitor.RepoState) {
 		d := a.mgr.Details(r.Path)
 		fyne.Do(func() {
 			a.details[r.Path] = &d
-			if a.expandedPath == r.Path {
+			if a.expandedPath == r.Path && a.popVisible {
 				a.applyFilter()
 			}
 		})
@@ -363,6 +421,7 @@ func (a *App) applyFilter() {
 		out = append(out, r)
 	}
 
+	a.deactivateInactiveRows()
 	a.visible, a.groupCount = a.groupItems(out)
 	if a.list != nil {
 		a.list.Refresh()
@@ -633,16 +692,51 @@ func (a *App) groupHeaderHeight() float32 {
 	return a.groupRowH
 }
 
-// expandedRowHeight measures the height of a repo row with its detail panel open,
-// using the same MinSize the list applies in listUpdate. Pulling is forced off so
-// the throwaway probe never starts the spinner animation; any marquees it builds are
-// cleared immediately.
+// expandedRowHeight computes the height of a repo row with its detail panel
+// open directly from font metrics, matching repoRowRenderer.MinSize without
+// allocating throwaway widgets into Fyne's renderer cache.
 func (a *App) expandedRowHeight(r monitor.RepoState) float32 {
-	probe := a.probeRow()
-	probe.Configure(popoverItem{repo: r}, true, false, a.details[r.Path], nil, nil, nil, nil)
-	h := probe.MinSize().Height
-	probe.repo.clearMarquees()
-	return h
+	return a.collapsedRowHeightFor(r) + detailPanelHeight(r, a.details[r.Path]) + rowVPad
+}
+
+// detailPanelHeight mirrors repoRow.rebuildDetail + tightVBox{gap: 4}.MinSize.
+func detailPanelHeight(r monitor.RepoState, d *monitor.Details) float32 {
+	const detailGap float32 = 4
+	plainH := fyne.MeasureText("Ag", branchSize, fyne.TextStyle{}).Height
+	boldH := fyne.MeasureText("Ag", branchSize, fyne.TextStyle{Bold: true}).Height
+	monoH := fyne.MeasureText("Ag", branchSize, fyne.TextStyle{Monospace: true}).Height
+
+	var total float32
+	lines := 0
+	addLine := func(h float32) {
+		total += h
+		lines++
+	}
+	hasErr := repoErrorMsg(r) != ""
+	if hasErr {
+		addLine(plainH)
+	}
+	if d == nil {
+		if !hasErr {
+			addLine(plainH)
+		}
+	} else {
+		addLine(monoH) // path (+ behind summary)
+		addLine(boldH) // Local <branch>
+		addLine(monoH) // local commit meta or "—"
+		if d.LocalHash != "" && d.LocalMsg != "" {
+			addLine(monoH)
+		}
+		addLine(boldH) // Origin <ref>
+		addLine(monoH) // origin commit meta or "—"
+		if d.OriginHash != "" && d.OriginMsg != "" {
+			addLine(monoH)
+		}
+	}
+	if lines > 1 {
+		total += detailGap * float32(lines-1)
+	}
+	return total
 }
 
 // updateFooter refreshes the summary bar: total repos and behind count on the left,
