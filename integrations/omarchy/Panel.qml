@@ -694,7 +694,7 @@ Panel {
                 Text {
                   width: parent.width
                   textFormat: Text.PlainText
-                  text: root.tr("missing.help", "Install the CLI binary into ~/.local/bin (e.g. `task omarchy:install`) and click Retry.")
+                  text: root.tr("missing.help", "Install git-repo-tracker-cli into ~/.local/bin (from github.com/laszukdawid/git-repo-tracker) and click Retry.")
                   color: root.dim
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.bodySmall

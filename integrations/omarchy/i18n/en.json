@@ -71,7 +71,7 @@
   "empty.noRepos": "No repositories found — check your roots in Settings.",
   "empty.noMatches": "No matching repositories.",
   "missing.title": "git-repo-tracker-cli not found",
-  "missing.help": "Install the CLI binary into ~/.local/bin (e.g. `task omarchy:install`) and click Retry.",
+  "missing.help": "Install git-repo-tracker-cli into ~/.local/bin (from github.com/laszukdawid/git-repo-tracker) and click Retry.",
   "notify.updated": {
     "one": "Updated %1 repository",
     "other": "Updated %1 repositories"
