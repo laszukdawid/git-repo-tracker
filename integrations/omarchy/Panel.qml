@@ -835,21 +835,11 @@ Panel {
         }
 
         PanelSectionHeader {
-          Layout.fillWidth: true
           text: groupSurface.group ? groupSurface.group.name : ""
           foreground: root.foreground
           fontFamily: root.fontFamily
           elide: Text.ElideMiddle
-        }
-
-        Text {
-          textFormat: Text.PlainText
-          text: groupSurface.group ? root.groupStatusText(groupSurface.group) : ""
-          color: groupSurface.group && groupSurface.group.errors > 0
-            ? root.urgent
-            : (groupSurface.group && (groupSurface.group.behind > 0 || groupSurface.group.dirty > 0) ? root.accent : root.dim)
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
+          Layout.maximumWidth: parent.width * 0.55
         }
 
         Text {
@@ -858,6 +848,18 @@ Panel {
             ? Commons.I18n.formatNumber(groupSurface.group.count)
             : ""
           color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+
+        Item { Layout.fillWidth: true }
+
+        Text {
+          textFormat: Text.PlainText
+          text: groupSurface.group ? root.groupStatusText(groupSurface.group) : ""
+          color: groupSurface.group && groupSurface.group.errors > 0
+            ? root.urgent
+            : (groupSurface.group && (groupSurface.group.behind > 0 || groupSurface.group.dirty > 0) ? root.accent : root.dim)
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
         }
