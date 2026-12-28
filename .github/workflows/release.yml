@@ -1,14 +1,12 @@
-# Builds release artifacts on a version tag:
-#   - macOS: GoReleaser builds a universal binary; a follow-up step wraps it into
-#     git-repo-tracker.app, uploads the .app zip, and updates the Homebrew cask.
-#   - Linux (amd64) archive, uploaded to the same GitHub release.
-#
-# macOS must build on a macOS runner because Fyne is a CGO app (no Linux
-# cross-compile); the amd64 slice is cross-built via `clang -arch x86_64`
-# (see .goreleaser.yaml). The .app bundling + `app` cask are done with a script
-# rather than GoReleaser because both are GoReleaser Pro-only features
-# (see build/macos/). Linux likewise needs its own CGO build with GL/X11 dev
-# libraries, so it runs as a separate job on ubuntu.
+# Builds release artifacts on a version tag (or manual workflow_dispatch):
+#   - prepare (Ubuntu): ensures the GitHub Release exists before platform jobs
+#     upload assets in parallel.
+#   - linux (Ubuntu): builds `git-repo-tracker` (CGO) and `git-repo-tracker-cli`
+#     (static) and uploads `git-repo-tracker_Linux_x86_64.tar.gz` immediately,
+#     independent of macOS runner availability.
+#   - goreleaser (macOS 15): runs `go test ./...`, builds a universal binary via
+#     GoReleaser, wraps `git-repo-tracker.app`, uploads the `.app` zip, and
+#     updates the Homebrew cask.
 #
 # Required secret:
 #   HOMEBREW_TAP_GITHUB_TOKEN — PAT with `repo` scope on laszukdawid/homebrew-tap
@@ -20,23 +18,125 @@ on:
   push:
     tags:
       - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing v* tag to publish (leave empty for latest tag)"
+        required: false
+        default: ""
+        type: string
+      target:
+        description: "Which platform release jobs to run"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - macos
+          - linux
 
 permissions:
   contents: write
 
 jobs:
-  goreleaser:
-    runs-on: macos-latest
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
+      - name: Resolve tag and ensure GitHub Release exists
+        id: resolve
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${INPUT_TAG}"
+            if [ -z "$TAG" ]; then
+              TAG="$(git describe --tags --abbrev=0 --match 'v*.*.*')"
+            fi
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::unexpected tag '${TAG}'"; exit 1
+          fi
+          if ! git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "::error::tag '${TAG}' does not exist in git"; exit 1
+          fi
+          if ! gh release view "${TAG}" >/dev/null 2>&1; then
+            PRERELEASE_FLAG=""
+            case "${TAG#v}" in
+              *-*) PRERELEASE_FLAG="--prerelease" ;;
+            esac
+            gh release create "${TAG}" \
+              --title "git-repo-tracker ${TAG}" \
+              --generate-notes \
+              ${PRERELEASE_FLAG}
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+  linux:
+    needs: prepare
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'linux'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+          fetch-depth: 0
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+
+      - name: Install Fyne build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev
+
+      - name: Build Linux amd64 binaries
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o git-repo-tracker ./cmd/git-repo-tracker
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o git-repo-tracker-cli ./cmd/git-repo-tracker-cli
+          tar -czf "git-repo-tracker_Linux_x86_64.tar.gz" git-repo-tracker git-repo-tracker-cli README.md LICENSE config.example.yaml
+
+      - name: Upload to release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: gh release upload "${TAG}" git-repo-tracker_Linux_x86_64.tar.gz --clobber
+
+  goreleaser:
+    needs: prepare
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'macos'
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run macOS tests
+        run: go test ./...
 
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
@@ -46,18 +146,20 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GORELEASER_CURRENT_TAG: ${{ needs.prepare.outputs.tag }}
 
       # GoReleaser OSS can't build a .app bundle or an `app` cask (Pro-only), so
       # wrap the universal binary ourselves, upload the zip, and refresh the cask.
       - name: Package .app bundle and upload to release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${TAG#v}"
           # Guard against an unexpected tag shape before it reaches sed/plist templating.
           if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-            echo "::error::unexpected version '${VERSION}' from tag ${GITHUB_REF_NAME}"; exit 1
+            echo "::error::unexpected version '${VERSION}' from tag ${TAG}"; exit 1
           fi
           BIN="$(jq -r '.[] | select(.type=="Binary" and .goarch=="all") | .path' dist/artifacts.json)"
           if [ -z "$BIN" ] || [ ! -f "$BIN" ]; then
@@ -65,17 +167,18 @@ jobs:
           fi
           ZIP="dist/git-repo-tracker_Darwin_universal.zip"
           build/macos/package-app.sh --binary "$BIN" --version "$VERSION" --out dist --zip "$ZIP"
-          gh release upload "${GITHUB_REF_NAME}" "$ZIP" --clobber
+          gh release upload "${TAG}" "$ZIP" --clobber
 
       - name: Update Homebrew cask
         env:
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
           if [ -z "${HOMEBREW_TAP_GITHUB_TOKEN:-}" ]; then
             echo "::error::HOMEBREW_TAP_GITHUB_TOKEN is not set — cannot update the cask"; exit 1
           fi
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${TAG#v}"
           # Skip prereleases (e.g. v1.2.3-rc1) — keep the stable cask untouched.
           case "$VERSION" in
             *-*) echo "prerelease ${VERSION}: leaving the stable cask unchanged"; exit 0 ;;
@@ -95,7 +198,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "cask already up to date"; exit 0
           fi
-          git commit -m "Cask update for git-repo-tracker version ${GITHUB_REF_NAME}"
+          git commit -m "Cask update for git-repo-tracker version ${TAG}"
           # Retry once against the latest tap main to survive a concurrent commit.
           git push origin HEAD:main || {
             echo "push rejected; rebasing on origin/main and retrying"
@@ -103,34 +206,3 @@ jobs:
             git rebase origin/main
             git push origin HEAD:main
           }
-
-  linux:
-    needs: goreleaser # upload into the release GoReleaser just created
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-
-      - name: Install Fyne build deps
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev
-
-      - name: Build Linux amd64 binaries
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o git-repo-tracker ./cmd/git-repo-tracker
-          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o git-repo-tracker-cli ./cmd/git-repo-tracker-cli
-          tar -czf "git-repo-tracker_Linux_x86_64.tar.gz" git-repo-tracker git-repo-tracker-cli README.md LICENSE config.example.yaml
-
-      - name: Upload to release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${GITHUB_REF_NAME}" git-repo-tracker_Linux_x86_64.tar.gz --clobber
