@@ -1,0 +1,62 @@
+version: '3'
+
+vars:
+  OMARCHY_PLUGIN_ID: laszukdawid.git-repo-tracker
+  OMARCHY_SRC_DIR: integrations/omarchy
+  OMARCHY_DEST_DIR: '{{.HOME}}/.config/omarchy/plugins/{{.OMARCHY_PLUGIN_ID}}'
+
+tasks:
+  omarchy:validate:
+    desc: Validate the Omarchy shell plugin manifest and layout
+    cmds:
+      - omarchy plugin validate {{.OMARCHY_SRC_DIR}}
+
+  omarchy:test:
+    desc: Run unit tests for the Omarchy plugin JS model and markup escaping
+    cmds:
+      - node --test {{.OMARCHY_SRC_DIR}}/model_test.mjs
+
+  omarchy:look:
+    desc: Render a preview screenshot of the Omarchy bar widget
+    cmds:
+      - omarchy agent look plugin {{.OMARCHY_SRC_DIR}} --set previewState=behind
+
+  omarchy:install:
+    desc: Build CLI/app binaries and install the Omarchy shell plugin into ~/.config/omarchy/plugins
+    deps: [cli-build, app-build-local]
+    cmds:
+      - rm -rf "{{.OMARCHY_DEST_DIR}}"
+      - mkdir -p "{{.OMARCHY_DEST_DIR}}/i18n"
+      - cp "{{.OMARCHY_SRC_DIR}}/manifest.json" "{{.OMARCHY_DEST_DIR}}/"
+      - cp "{{.OMARCHY_SRC_DIR}}/Panel.qml" "{{.OMARCHY_SRC_DIR}}/Service.qml" "{{.OMARCHY_SRC_DIR}}/GitTrackerIcon.qml" "{{.OMARCHY_SRC_DIR}}/Model.js" "{{.OMARCHY_DEST_DIR}}/"
+      - cp "{{.OMARCHY_SRC_DIR}}/i18n/"*.json "{{.OMARCHY_DEST_DIR}}/i18n/"
+      - omarchy plugin validate "{{.OMARCHY_DEST_DIR}}"
+      - omarchy-shell shell rescanPlugins || true
+
+  omarchy:enable:
+    desc: Enable the Omarchy bar widget in the right section of the bar
+    cmds:
+      - omarchy plugin enable {{.OMARCHY_PLUGIN_ID}} --section right
+
+  omarchy:disable:
+    desc: Disable the Omarchy bar widget
+    cmds:
+      - omarchy plugin disable {{.OMARCHY_PLUGIN_ID}} || true
+
+  omarchy:reload:
+    desc: Reinstall the Omarchy plugin files and reload shell plugins
+    cmds:
+      - task omarchy:install
+      - omarchy-shell shell reloadPlugins || true
+
+  omarchy:logs:
+    desc: Tail Omarchy shell logs filtered for git-repo-tracker
+    cmds:
+      - journalctl --user -f -o cat -u omarchy-shell.service 2>/dev/null | grep --line-buffered -i "git-repo-tracker\|laszukdawid" || journalctl --user -f -o cat | grep --line-buffered -i "git-repo-tracker\|laszukdawid"
+
+  omarchy:clean:
+    desc: Disable and remove the installed Omarchy shell plugin
+    cmds:
+      - omarchy plugin disable {{.OMARCHY_PLUGIN_ID}} || true
+      - rm -rf "{{.OMARCHY_DEST_DIR}}"
+      - omarchy-shell shell rescanPlugins || true

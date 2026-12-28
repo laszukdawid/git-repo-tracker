@@ -10,9 +10,10 @@ This split is deliberate: macOS menu bar apps, Linux AppIndicator trays, and GNO
 |-------------|--------|--------------|----------|
 | macOS Fyne app + Cocoa helpers | Primary app | Menu bar item, rich popover, settings, launch-at-login | Normal macOS use |
 | Linux native Fyne/AppIndicator app | Primary app | Tray icon, compact native menu, full Fyne app window | Desktop environments with tray/AppIndicator support |
+| Omarchy shell plugin | Native Omarchy frontend | Native `omarchy-shell` bar/tray widget and keyboard-driven panel powered by the CLI | Omarchy Linux (Hyprland + Quickshell) |
 | GNOME Shell extension | Optional frontend | GNOME-native panel menu powered by the CLI | Users who want a richer GNOME panel experience |
 
-All three use the same config and cache model. The GNOME extension reads data through `git-repo-tracker-cli`; the Fyne apps call the backend directly.
+All four use the same config and cache model. The Omarchy plugin and GNOME extension read data through `git-repo-tracker-cli`; the Fyne apps call the backend directly.
 
 ## Shared Backend
 
@@ -61,6 +62,18 @@ This is a capability boundary, not just a design preference. AppIndicator-style 
 
 Launch-at-login on Linux uses XDG autostart through `internal/loginitem`.
 
+## Omarchy Shell Plugin
+
+Omarchy runs a native Quickshell status bar (`omarchy-shell`) with themed, keyboard-driven panel plugins. The integration in `integrations/omarchy/` implements a first-class Omarchy `bar-widget` plugin (`laszukdawid.git-repo-tracker`) backed by `git-repo-tracker-cli`:
+
+```text
+Omarchy plugin -> git-repo-tracker-cli -> backend.Service
+```
+
+It supports live Omarchy theming, search, root grouping, inline commit details, quick pull, keep-fresh toggles, update-all notifications, and IPC/keybinding summon. Opening **Settings** or **Open full app** launches `git-repo-tracker --no-tray` so no duplicate icon appears in `omarchy.tray`.
+
+See [Omarchy Plugin](OMARCHY_PLUGIN.md) for install, placement, and configuration details.
+
 ## GNOME Shell Extension
 
 GNOME is a special case. Modern GNOME often hides or de-emphasizes traditional tray/AppIndicator UI, while GNOME Shell extensions can render native panel menus with custom layout and live updates.
@@ -93,6 +106,7 @@ When adding a platform feature, keep the boundary in mind:
 - shared Fyne UI behavior belongs in `internal/ui`
 - macOS-only window/menu-bar behavior belongs in the `native_darwin` files with matching non-macOS stubs
 - Linux autostart behavior belongs in `internal/loginitem`
+- Omarchy shell UI behavior belongs in `integrations/omarchy/` and should use `git-repo-tracker-cli` as its data boundary
 - GNOME Shell UI behavior belongs in `integrations/gnome-shell/` and should use `git-repo-tracker-cli` as its data boundary
 
 This keeps platform code small and prevents the same repo-monitoring rules from being reimplemented in multiple frontends.

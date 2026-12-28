@@ -16,11 +16,13 @@ import (
 var version = "dev"
 
 func main() {
-	showSettings := false
+	opts := ui.RunOptions{}
 	for _, arg := range os.Args[1:] {
 		switch arg {
 		case "--settings":
-			showSettings = true
+			opts.ShowSettings = true
+		case "--no-tray":
+			opts.NoTray = true
 		case "-v", "--version":
 			fmt.Printf("git-repo-tracker %s\n", version)
 			return
@@ -32,7 +34,7 @@ func main() {
 			os.Exit(2)
 		}
 	}
-	if ui.TryHandleRemote(ui.RunOptions{ShowSettings: showSettings}) {
+	if ui.TryHandleRemote(opts) {
 		return
 	}
 
@@ -45,17 +47,19 @@ func main() {
 	if err != nil {
 		fatal("%v", err)
 	}
-	app.RunWithOptions(ui.RunOptions{ShowSettings: showSettings})
+	app.RunWithOptions(opts)
 }
 
 func usage() {
 	fmt.Printf(`git-repo-tracker %s — system-tray tracker for local git repositories.
 
 Usage:
-  git-repo-tracker             Launch the tray app.
-  git-repo-tracker --settings  Launch the tray app and open Settings.
-  git-repo-tracker --version   Print the version and exit.
-  git-repo-tracker --help      Show this help and exit.
+  git-repo-tracker                      Launch the tray app.
+  git-repo-tracker --settings           Launch the tray app and open Settings.
+  git-repo-tracker --no-tray            Open the window standalone without a tray icon.
+  git-repo-tracker --settings --no-tray Open Settings standalone without a tray icon.
+  git-repo-tracker --version            Print the version and exit.
+  git-repo-tracker --help               Show this help and exit.
 
 Config:
   ~/Library/Application Support/git-repo-tracker/config.yaml   (macOS)

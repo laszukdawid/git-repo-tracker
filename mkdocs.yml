@@ -34,6 +34,7 @@ nav:
   - Platform Integrations: PLATFORM_INTEGRATIONS.md
   - Configuration: CONFIGURATION.md
   - Architecture: ARCHITECTURE.md
+  - Omarchy Plugin: OMARCHY_PLUGIN.md
   - GNOME Extension: GNOME_EXTENSION.md
   - Release: RELEASE.md
 

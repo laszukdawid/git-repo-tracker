@@ -55,6 +55,17 @@ hand again.
 The cask strips the Gatekeeper quarantine flag on install, so the unsigned app
 opens without an "unidentified developer" prompt (no Apple notarization needed).
 
+### Omarchy (native bar/tray plugin)
+
+```sh
+go install github.com/laszukdawid/git-repo-tracker/cmd/git-repo-tracker-cli@latest
+omarchy plugin add https://github.com/laszukdawid/omarchy-git-repo-tracker.git --enable
+```
+
+Or from a local checkout: `task omarchy:install && task omarchy:enable`.
+See **[docs/OMARCHY_PLUGIN.md](docs/OMARCHY_PLUGIN.md)** for bar/tray placement,
+keyboard shortcuts, and per-widget options.
+
 ### From source
 
 Requires **Go 1.26+** and `git` on your `PATH`. On Debian/Ubuntu install the Fyne
@@ -113,6 +124,7 @@ See **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)** for the full reference
 - **[Documentation site](https://laszukdawid.github.io/git-repo-tracker/)** — published with GitHub Pages.
 - **[Configuration reference](docs/CONFIGURATION.md)** — every option, env vars, cache.
 - **[Architecture](docs/ARCHITECTURE.md)** — layering, concurrency, caching, the Fyne/cgo internals.
+- **[Omarchy plugin](docs/OMARCHY_PLUGIN.md)** — native Omarchy bar/tray plugin (`omarchy-shell` / Quickshell).
 - **[GNOME extension development](docs/GNOME_EXTENSION.md)** — optional Ubuntu/Fedora integration.
 - **[Release checklist](docs/RELEASE.md)** — first-release verification and packaging notes.
 - **[Contributing](CONTRIBUTING.md)** — dev setup, build/test/release workflow, code layout.

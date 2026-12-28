@@ -173,10 +173,14 @@ func (a *App) showSettings() {
 			dialog.ShowError(err, w)
 			return
 		}
-		a.applyTheme()          // install the chosen variant as the Fyne theme
-		a.buildPopoverContent() // repaint the popover's custom colours for it
-		a.mgr.Refresh()
-		a.refresh()
+		a.applyTheme() // install the chosen variant as the Fyne theme
+		if a.win != nil {
+			a.buildPopoverContent() // repaint the popover's custom colours for it
+		}
+		if a.mgrStarted {
+			a.mgr.Refresh()
+			a.refresh()
+		}
 		w.Close()
 	})
 	save.Importance = widget.HighImportance

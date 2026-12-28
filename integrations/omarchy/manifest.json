@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "laszukdawid.git-repo-tracker",
+  "name": "Git Repo Tracker",
+  "version": "1.0.0",
+  "author": "laszukdawid",
+  "license": "MIT",
+  "description": "Track local git repositories, behind counts, quick pull, and keep-fresh from the Omarchy bar.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Git Repo Tracker",
+    "description": "Monitor local git repositories, inspect commit details, and fast-forward outdated branches.",
+    "category": "Development",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "showCount": true,
+      "autoFetch": true,
+      "refreshIntervalSec": 0
+    },
+    "schema": [
+      {
+        "key": "showCount",
+        "type": "boolean",
+        "label": "Show behind count in bar",
+        "defaultValue": true
+      },
+      {
+        "key": "autoFetch",
+        "type": "boolean",
+        "label": "Periodic background git fetch",
+        "defaultValue": true
+      },
+      {
+        "key": "refreshIntervalSec",
+        "type": "integer",
+        "label": "Local refresh override in seconds (0 uses config.yaml)",
+        "min": 0,
+        "max": 3600,
+        "step": 5,
+        "defaultValue": 0
+      }
+    ]
+  }
+}

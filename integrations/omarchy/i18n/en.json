@@ -1,0 +1,102 @@
+{
+  "title": "Git Repo Tracker",
+  "tooltip.upToDate": {
+    "one": "%1 repo · up to date",
+    "other": "%1 repos · up to date"
+  },
+  "tooltip.behind": {
+    "one": "%1 repo · %2 behind",
+    "other": "%1 repos · %2 behind"
+  },
+  "tooltip.errors": {
+    "one": "%1 error",
+    "other": "%1 errors"
+  },
+  "tooltip.missingCli": "git-repo-tracker-cli not found",
+  "tooltip.loading": "Loading repositories…",
+  "meta.upToDate": {
+    "one": "%1 repo · up to date",
+    "other": "%1 repos · up to date"
+  },
+  "meta.behind": {
+    "one": "%1 repo · %2 behind",
+    "other": "%1 repos · %2 behind"
+  },
+  "meta.refreshing": "Refreshing repositories…",
+  "meta.updatingAll": "Updating all repositories…",
+  "meta.missingCli": "CLI not installed",
+  "search.placeholder": "Search repositories…",
+  "filter.all": "All",
+  "filter.behind": "Behind",
+  "filter.dirty": "Dirty",
+  "sort.outdated": "Outdated",
+  "sort.name": "A–Z",
+  "action.refresh": "Refresh now",
+  "action.updateAll": "Update all behind repositories",
+  "action.settings": "Settings",
+  "action.openApp": "Open full app",
+  "action.openConfig": "Edit config.yaml",
+  "action.retry": "Retry",
+  "action.pull": "Pull (fast-forward)",
+  "action.keepFreshOn": "Keep fresh (auto fast-forward)",
+  "action.keepFreshOff": "Stop keeping fresh",
+  "action.openRepo": "Open repository",
+  "action.expand": "Show details",
+  "action.collapse": "Hide details",
+  "group.count": {
+    "one": "%1 repo",
+    "other": "%1 repos"
+  },
+  "group.behind": "%1 behind",
+  "group.dirty": "%1 dirty",
+  "group.errors": {
+    "one": "%1 error",
+    "other": "%1 errors"
+  },
+  "group.upToDate": "up to date",
+  "detail.loading": "Loading commit details…",
+  "detail.behind": {
+    "one": "behind %1 commit",
+    "other": "behind %1 commits"
+  },
+  "detail.local": "Local %1",
+  "detail.origin": "Origin %1",
+  "detail.dirty": "Working tree: %1",
+  "detail.fetchError": "Fetch error: %1",
+  "detail.statusError": "Status error: %1",
+  "detail.loadFailed": "Failed to load details",
+  "status.dirty": "dirty",
+  "status.keepFresh": "fresh",
+  "status.pulling": "Pulling…",
+  "empty.noRepos": "No repositories found — check your roots in Settings.",
+  "empty.noMatches": "No matching repositories.",
+  "missing.title": "git-repo-tracker-cli not found",
+  "missing.help": "Install git-repo-tracker-cli into ~/.local/bin (from github.com/laszukdawid/git-repo-tracker) and click Retry.",
+  "notify.updated": {
+    "one": "Updated %1 repository",
+    "other": "Updated %1 repositories"
+  },
+  "notify.updatedWithFailures": {
+    "one": "Updated %1 repository · %2 failed",
+    "other": "Updated %1 repositories · %2 failed"
+  },
+  "notify.noneBehind": "All repositories are up to date",
+  "notify.updateFailed": "Update all failed: %1",
+  "error.parseStatus": "Failed to parse repository status",
+  "error.statusFailed": "Status command failed",
+  "error.pullFailed": "Pull failed: %1",
+  "error.keepFreshFailed": "Keep-fresh toggle failed: %1",
+  "footer.summary": {
+    "one": "%1 repo · %2 behind",
+    "other": "%1 repos · %2 behind"
+  },
+  "footer.roots": {
+    "one": "%1 root",
+    "other": "%1 roots"
+  },
+  "time.unknown": "unknown",
+  "time.justNow": "just now",
+  "time.minutesAgo": "%1m ago",
+  "time.hoursAgo": "%1h ago",
+  "time.daysAgo": "%1d ago"
+}

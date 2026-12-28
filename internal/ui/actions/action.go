@@ -43,12 +43,15 @@ func startAndReap(cmd *exec.Cmd, onExit func(error)) error {
 	return nil
 }
 
+// lookPath resolves helper binaries on PATH; tests may override it.
+var lookPath = exec.LookPath
+
 func Command(action, custom, path string) (*exec.Cmd, error) {
 	switch action {
 	case config.ActionTerminal:
 		return terminalCommand(path), nil
 	case config.ActionEditor:
-		return exec.Command("code", path), nil
+		return editorCommand(path), nil
 	case config.ActionCustom:
 		args := splitArgs(custom)
 		if len(args) == 0 {
@@ -78,6 +81,16 @@ func fileManagerCommand(path string) *exec.Cmd {
 	}
 }
 
+// editorCommand opens a repository in the user's configured editor.
+func editorCommand(path string) *exec.Cmd {
+	if runtime.GOOS == "linux" {
+		if exe, err := lookPath("omarchy-launch-editor"); err == nil {
+			return exec.Command(exe, path)
+		}
+	}
+	return exec.Command("code", path)
+}
+
 // terminalCommand opens a terminal in the directory.
 func terminalCommand(path string) *exec.Cmd {
 	switch runtime.GOOS {
@@ -90,6 +103,12 @@ func terminalCommand(path string) *exec.Cmd {
 		c.Dir = path
 		return c
 	default:
+		if exe, err := lookPath("omarchy-launch-terminal"); err == nil {
+			return exec.Command(exe, "--dir="+path)
+		}
+		if exe, err := lookPath("xdg-terminal-exec"); err == nil {
+			return exec.Command(exe, "--dir="+path)
+		}
 		// x-terminal-emulator is the Debian alternatives name most distros provide.
 		return exec.Command("x-terminal-emulator", "--working-directory="+path)
 	}

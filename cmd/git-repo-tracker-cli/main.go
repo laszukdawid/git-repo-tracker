@@ -6,9 +6,11 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/laszukdawid/git-repo-tracker/internal/backend"
+	"github.com/laszukdawid/git-repo-tracker/internal/config"
 	"github.com/laszukdawid/git-repo-tracker/internal/monitor"
 	"github.com/laszukdawid/git-repo-tracker/internal/ui/actions"
 )
@@ -16,11 +18,33 @@ import (
 // version is overridden at build time via -ldflags "-X main.version=...".
 var version = "dev"
 
+type cliRepo struct {
+	monitor.RepoState
+	KeepFresh bool `json:"keepFresh"`
+}
+
+type statusRoot struct {
+	Path      string `json:"path"`
+	Expanded  string `json:"expanded"`
+	Depth     int    `json:"depth"`
+	AutoFetch bool   `json:"autoFetch"`
+}
+
 type statusDoc struct {
-	GeneratedAt time.Time           `json:"generatedAt"`
-	Total       int                 `json:"total"`
-	Behind      int                 `json:"behind"`
-	Repos       []monitor.RepoState `json:"repos"`
+	GeneratedAt          time.Time    `json:"generatedAt"`
+	Total                int          `json:"total"`
+	Behind               int          `json:"behind"`
+	FetchIntervalMinutes int          `json:"fetchIntervalMinutes,omitempty"`
+	LocalRefreshSeconds  int          `json:"localRefreshSeconds,omitempty"`
+	ConfigPath           string       `json:"configPath,omitempty"`
+	CachePath            string       `json:"cachePath,omitempty"`
+	Roots                []statusRoot `json:"roots,omitempty"`
+	Repos                []cliRepo    `json:"repos"`
+}
+
+type keepFreshDoc struct {
+	Path      string `json:"path"`
+	KeepFresh bool   `json:"keepFresh"`
 }
 
 type updateAllDoc struct {
@@ -43,6 +67,8 @@ func main() {
 		openRepo(os.Args[2:])
 	case "pull":
 		pull(os.Args[2:])
+	case "keep-fresh":
+		keepFresh(os.Args[2:])
 	case "update-all":
 		updateAll(os.Args[2:])
 	case "-v", "--version", "version":
@@ -69,6 +95,54 @@ func pull(args []string) {
 	if err != nil {
 		fatal("pull %s: %v", fs.Arg(0), err)
 	}
+}
+
+func keepFresh(args []string) {
+	fs := flag.NewFlagSet("keep-fresh", flag.ExitOnError)
+	jsonOut := fs.Bool("json", false, "print JSON result")
+	_ = fs.Parse(args)
+	if fs.NArg() != 2 {
+		fmt.Fprintln(os.Stderr, "git-repo-tracker-cli: keep-fresh requires <repo-path> <on|off|toggle>")
+		os.Exit(2)
+	}
+	svc := loadService()
+	doc, err := applyKeepFresh(svc, fs.Arg(0), fs.Arg(1))
+	if err != nil {
+		fatal("%v", err)
+	}
+	if *jsonOut {
+		if err := json.NewEncoder(os.Stdout).Encode(doc); err != nil {
+			fatal("encode keep-fresh result: %v", err)
+		}
+		return
+	}
+	state := "off"
+	if doc.KeepFresh {
+		state = "on"
+	}
+	fmt.Printf("%s: keep-fresh %s\n", doc.Path, state)
+}
+
+func applyKeepFresh(svc *backend.Service, repoPath, mode string) (keepFreshDoc, error) {
+	expanded := config.ExpandPath(repoPath)
+	if expanded == "" {
+		return keepFreshDoc{}, fmt.Errorf("repository path is empty")
+	}
+	var enabled bool
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "on", "true", "1", "enable":
+		enabled = true
+	case "off", "false", "0", "disable":
+		enabled = false
+	case "toggle":
+		enabled = !svc.Config().KeepFreshRepos()[expanded]
+	default:
+		return keepFreshDoc{}, fmt.Errorf("invalid keep-fresh mode %q (expected on, off, or toggle)", mode)
+	}
+	if err := svc.SetKeepFresh(expanded, enabled); err != nil {
+		return keepFreshDoc{}, fmt.Errorf("keep-fresh %s: %w", repoPath, err)
+	}
+	return keepFreshDoc{Path: expanded, KeepFresh: enabled}, nil
 }
 
 func details(args []string) {
@@ -141,13 +215,7 @@ func status(args []string) {
 	if *refresh || *fetch {
 		svc.RefreshNow(*fetch)
 	}
-	total, behind := svc.Counts()
-	doc := statusDoc{
-		GeneratedAt: time.Now(),
-		Total:       total,
-		Behind:      behind,
-		Repos:       svc.Snapshot(),
-	}
+	doc := buildStatusDoc(svc)
 
 	if *jsonOut {
 		enc := json.NewEncoder(os.Stdout)
@@ -160,6 +228,38 @@ func status(args []string) {
 	fmt.Printf("%d repos · %d behind\n", doc.Total, doc.Behind)
 	for _, r := range doc.Repos {
 		fmt.Printf("%s\t%s\tbehind=%d\tahead=%d\tdirty=%v\t%s\n", r.Name, r.Branch, r.Behind, r.Ahead, r.Dirty, r.Path)
+	}
+}
+
+func buildStatusDoc(svc *backend.Service) statusDoc {
+	total, behind := svc.Counts()
+	snap := svc.Snapshot()
+	repos := make([]cliRepo, len(snap))
+	for i, r := range snap {
+		repos[i] = cliRepo{RepoState: r, KeepFresh: r.KeepFresh}
+	}
+	cfg := svc.Config()
+	rawRoots := cfg.RootList()
+	roots := make([]statusRoot, 0, len(rawRoots))
+	for _, rt := range rawRoots {
+		roots = append(roots, statusRoot{
+			Path:      rt.Path,
+			Expanded:  config.ExpandPath(rt.Path),
+			Depth:     rt.Depth,
+			AutoFetch: rt.AutoFetch,
+		})
+	}
+	cacheFile, _ := svc.CachePath()
+	return statusDoc{
+		GeneratedAt:          time.Now(),
+		Total:                total,
+		Behind:               behind,
+		FetchIntervalMinutes: int(cfg.FetchInterval().Minutes()),
+		LocalRefreshSeconds:  int(cfg.LocalRefresh().Seconds()),
+		ConfigPath:           cfg.Path(),
+		CachePath:            cacheFile,
+		Roots:                roots,
+		Repos:                repos,
 	}
 }
 
@@ -179,6 +279,7 @@ Usage:
   git-repo-tracker-cli details <repo-path>
   git-repo-tracker-cli open <repo-path>
   git-repo-tracker-cli pull <repo-path>
+  git-repo-tracker-cli keep-fresh [--json] <repo-path> <on|off|toggle>
   git-repo-tracker-cli update-all [--json]
   git-repo-tracker-cli --version
   git-repo-tracker-cli --help
@@ -189,6 +290,7 @@ Commands:
   details    Print one repository's path and commit details as JSON.
   open       Run the configured clickAction for one repository.
   pull       Fast-forward one repository.
+  keep-fresh Opt a repository into or out of automatic fast-forward pulls.
   update-all Fetch every remote, then fast-forward every repository that is behind origin.
 `, version)
 }
