@@ -16,6 +16,7 @@ var commonBinDirs = []string{
 	"/opt/homebrew/bin",
 	"/usr/local/bin",
 	"/opt/local/bin",
+	"/usr/share/omarchy/bin",
 	"/usr/bin",
 	"/bin",
 }

@@ -13,6 +13,9 @@ includes:
   gnome:
     taskfile: ./integrations/gnome-shell/
     flatten: true
+  omarchy:
+    taskfile: ./integrations/omarchy/
+    flatten: true
 
 tasks:
   default:

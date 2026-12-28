@@ -111,6 +111,8 @@ type App struct {
 	trayBuilt     bool                        // Linux native menus are snapshot-based to avoid AppIndicator flicker
 	trayTimer     *time.Timer                 // best-effort tray-open timeout; systray has no close event
 	remoteCloser  io.Closer                   // Linux D-Bus single-instance listener; nil on other platforms
+	noTray        bool                        // standalone window mode (used by native shell plugins)
+	mgrStarted    bool                        // whether background monitor loops were started
 
 	// Popover height animation state (main thread only). popoverH is the last
 	// applied height; resizeAnim animates a group collapse/expand smoothly; while
@@ -167,6 +169,7 @@ func (a *App) resolveVariant() (variant fyne.ThemeVariant, forced bool) {
 // RunOptions controls the initial UI shown after startup.
 type RunOptions struct {
 	ShowSettings bool
+	NoTray       bool
 }
 
 // Run builds the UI, starts the monitor and blocks until quit.
@@ -176,6 +179,11 @@ func (a *App) Run() {
 
 // RunWithOptions builds the UI, starts the monitor and blocks until quit.
 func (a *App) RunWithOptions(opts RunOptions) {
+	a.noTray = opts.NoTray
+	if opts.NoTray {
+		a.runStandalone(opts)
+		return
+	}
 	if !a.claimRemote(opts) {
 		return
 	}
@@ -207,7 +215,32 @@ func (a *App) RunWithOptions(opts RunOptions) {
 			})
 		}
 	})
+	a.mgrStarted = true
 	a.mgr.Start()
+	a.fyneApp.Run()
+}
+
+// runStandalone opens the requested Fyne window without registering a system
+// tray icon, quitting when that window closes. Native shell frontends (such as
+// the Omarchy bar plugin) use this so opening Settings or the full app never
+// leaves a duplicate icon in the desktop tray.
+func (a *App) runStandalone(opts RunOptions) {
+	if opts.ShowSettings {
+		a.showSettings()
+		if a.settingsWin != nil {
+			a.settingsWin.SetOnClosed(func() {
+				a.settingsWin = nil
+				a.quit()
+			})
+		}
+		a.fyneApp.Run()
+		return
+	}
+	a.buildPopover()
+	a.win.SetCloseIntercept(a.quit)
+	a.mgrStarted = true
+	a.mgr.Start()
+	a.showWindow()
 	a.fyneApp.Run()
 }
 
@@ -287,9 +320,13 @@ func (a *App) onChange() {
 func (a *App) refresh() {
 	a.all = a.mgr.Snapshot()
 	a.pruneViewState()
-	a.applyFilter()
-	a.rebuildTray()
-	a.updateTrayIcon()
+	if a.win != nil {
+		a.applyFilter()
+	}
+	if !a.noTray {
+		a.rebuildTray()
+		a.updateTrayIcon()
+	}
 }
 
 // pruneViewState drops cached UI state whose repository or group no longer
@@ -377,7 +414,10 @@ func (a *App) openConfigInEditor() {
 }
 
 func (a *App) quit() {
-	a.mgr.Stop()
+	if a.mgrStarted {
+		a.mgr.Stop()
+		a.mgrStarted = false
+	}
 	if a.remoteCloser != nil {
 		_ = a.remoteCloser.Close()
 		a.remoteCloser = nil

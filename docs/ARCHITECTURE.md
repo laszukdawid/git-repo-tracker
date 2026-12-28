@@ -1,6 +1,6 @@
 # Architecture
 
-`git-repo-tracker` is a Go repo-tracking backend with platform frontends. The primary desktop frontend is a [Fyne](https://fyne.io) v2 tray app; a headless CLI uses the same backend; and the optional GNOME Shell extension renders a separate GNOME-native panel frontend on top of the CLI boundary. State flows one way: **discover → refresh → cache → notify the frontend**.
+`git-repo-tracker` is a Go repo-tracking backend with platform frontends. The primary desktop frontend is a [Fyne](https://fyne.io) v2 tray app; a headless CLI uses the same backend; and native desktop integrations (the Omarchy shell plugin and optional GNOME Shell extension) render shell-native panel frontends on top of the CLI boundary. State flows one way: **discover → refresh → cache → notify the frontend**.
 
 For the user-facing split between macOS, native Linux, and GNOME, see [Platform Integrations](PLATFORM_INTEGRATIONS.md).
 
@@ -9,7 +9,7 @@ For the user-facing split between macOS, native Linux, and GNOME, see [Platform 
 | Layer | Package(s) | Responsibility |
 |-------|-----------|----------------|
 | Frontends | `cmd/git-repo-tracker`, `cmd/git-repo-tracker-cli`, `internal/ui` | Fyne desktop app and headless CLI entrypoints |
-| Optional integrations | `integrations/gnome-shell` | GNOME Shell panel frontend; shells out to the CLI |
+| Optional integrations | `integrations/omarchy`, `integrations/gnome-shell` | Native Omarchy bar/tray plugin and GNOME Shell panel frontend; both shell out to the CLI |
 | Backend | `internal/backend` | Shared service boundary over config + monitor for GUI, CLI, and future platform frontends |
 | GUI | `internal/ui` | Tray menu, search popover, settings window, theme, tooltips, click actions; macOS-native bits (cgo) |
 | Daemon | `internal/monitor` | Repo registry, the refresh schedulers, bounded worker pool, debounced change notifications, on-disk cache |

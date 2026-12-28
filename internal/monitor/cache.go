@@ -16,6 +16,13 @@ type cacheDoc struct {
 	Repos   []RepoState `json:"repos"`
 }
 
+// CachePath returns the state cache location: GIT_REPO_TRACKER_CACHE if set,
+// otherwise under the OS cache dir (e.g. ~/Library/Caches/git-repo-tracker/
+// state.json on macOS).
+func CachePath() (string, error) {
+	return cachePath()
+}
+
 // cachePath returns the state cache location: GIT_REPO_TRACKER_CACHE if set,
 // otherwise under the OS cache dir (e.g. ~/Library/Caches/git-repo-tracker/
 // state.json on macOS).

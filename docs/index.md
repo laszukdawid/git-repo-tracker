@@ -59,6 +59,7 @@ task build   # produces ./git-repo-tracker
 ## Where next
 
 - **[Configuration](CONFIGURATION.md)** — every option, environment variables, the cache.
-- **[Platform Integrations](PLATFORM_INTEGRATIONS.md)** — macOS, native Linux, and GNOME frontend split.
+- **[Platform Integrations](PLATFORM_INTEGRATIONS.md)** — macOS, native Linux, Omarchy, and GNOME frontend split.
+- **[Omarchy Plugin](OMARCHY_PLUGIN.md)** — native Omarchy bar/tray plugin setup and options.
 - **[Architecture](ARCHITECTURE.md)** — layering, concurrency, caching, and the Fyne/cgo internals.
 - Contributing & agent notes live at the repo root ([CONTRIBUTING.md](https://github.com/laszukdawid/git-repo-tracker/blob/main/CONTRIBUTING.md), [AGENTS.md](https://github.com/laszukdawid/git-repo-tracker/blob/main/AGENTS.md)).

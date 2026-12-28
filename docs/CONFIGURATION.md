@@ -55,8 +55,8 @@ localRefreshSeconds: 30
 
 # What the per-row "open" icon does.
 #   open-folder : reveal the directory in the OS file manager (default)
-#   terminal    : open a terminal in the directory
-#   editor      : open the directory in VS Code (`code`)
+#   terminal    : open a terminal in the directory (uses omarchy-launch-terminal / xdg-terminal-exec / x-terminal-emulator on Linux)
+#   editor      : open the directory in your editor (uses omarchy-launch-editor on Omarchy, else `code`)
 #   custom      : run customCommand below
 clickAction: open-folder
 

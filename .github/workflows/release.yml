@@ -123,13 +123,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev
 
-      - name: Build Linux amd64 binary
-        env:
-          CGO_ENABLED: "1"
+      - name: Build Linux amd64 binaries
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o git-repo-tracker ./cmd/git-repo-tracker
-          tar -czf "git-repo-tracker_Linux_x86_64.tar.gz" git-repo-tracker README.md LICENSE config.example.yaml
+          CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o git-repo-tracker ./cmd/git-repo-tracker
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o git-repo-tracker-cli ./cmd/git-repo-tracker-cli
+          tar -czf "git-repo-tracker_Linux_x86_64.tar.gz" git-repo-tracker git-repo-tracker-cli README.md LICENSE config.example.yaml
 
       - name: Upload to release
         env:

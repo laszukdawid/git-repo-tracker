@@ -71,3 +71,6 @@ func (s *Service) UpdateAll() []monitor.UpdateResult { return s.mgr.UpdateAll() 
 
 // Details returns expandable detail data for one repository.
 func (s *Service) Details(path string) monitor.Details { return s.mgr.Details(path) }
+
+// CachePath returns the active state cache path, honoring GIT_REPO_TRACKER_CACHE.
+func (s *Service) CachePath() (string, error) { return monitor.CachePath() }
